@@ -1,4 +1,12 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useMemo,
+  useCallback,
+  forwardRef,
+  useImperativeHandle,
+} from 'react';
 import { analyzeGraphExpression } from '../services/graphFunctionEvaluator';
 import {
   DEFAULT_VIEWPORT,
@@ -13,6 +21,13 @@ import {
   formatTick,
   sampleFunction,
 } from '../services/graphCoordinates';
+import {
+  DEFAULT_TRACE_X,
+  evaluateTrace,
+  moveTracePoint,
+  pixelsToWorldX,
+  formatTracePoint,
+} from '../services/graphTrace';
 
 const PRESETS = ['x*x', '2*x - 3', '1/x', 'x*x*x - 3*x'];
 const ZOOM_STEP = 1.25;
@@ -26,9 +41,11 @@ const COLORS = {
   axis: 'rgba(242, 242, 242, 0.55)',
   label: '#9EA3AC',
   curve: '#FF8A32',
+  trace: '#38bdf8',
+  traceGuide: 'rgba(56, 189, 248, 0.35)',
 };
 
-function drawGraph(ctx, size, vp, fn) {
+function drawGraph(ctx, size, vp, fn, trace) {
   const { width, height } = size;
   ctx.fillStyle = COLORS.background;
   ctx.fillRect(0, 0, width, height);
@@ -131,30 +148,95 @@ function drawGraph(ctx, size, vp, fn) {
     }
     ctx.stroke();
   }
+
+  if (trace) drawTracePoint(ctx, size, vp, trace);
 }
 
 /**
- * MathGraph Component (G2-C)
+ * G3-A: trace point marker with guides to the axes and an (x, f(x)) label.
+ * Skipped when f(x) is undefined or the point is outside the viewport.
+ */
+function drawTracePoint(ctx, size, vp, trace) {
+  if (trace.y === null) return;
+  if (trace.x < vp.xMin || trace.x > vp.xMax || trace.y < vp.yMin || trace.y > vp.yMax) return;
+  const { px, py } = worldToScreen(vp, size, trace.x, trace.y);
+  const axis = worldToScreen(vp, size, 0, 0);
+  const axisY = Math.min(Math.max(axis.py, 0), size.height);
+  const axisX = Math.min(Math.max(axis.px, 0), size.width);
+
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.strokeStyle = COLORS.traceGuide;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(px, py);
+  ctx.lineTo(px, axisY);
+  ctx.moveTo(px, py);
+  ctx.lineTo(axisX, py);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.fillStyle = COLORS.trace;
+  ctx.strokeStyle = '#202226';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(px, py, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  const label = formatTracePoint(trace);
+  ctx.font = '12px "JetBrains Mono", monospace';
+  const textW = ctx.measureText(label).width;
+  const left = px + 10 + textW > size.width - 4;
+  const above = py - 22 < 4;
+  ctx.textAlign = left ? 'right' : 'left';
+  ctx.textBaseline = above ? 'top' : 'bottom';
+  ctx.fillStyle = COLORS.trace;
+  ctx.fillText(label, left ? px - 10 : px + 10, above ? py + 10 : py - 10);
+}
+
+/**
+ * MathGraph Component (G2-C, G3-A)
  * Canvas plot of y = f(x) for the Gesture Math Studio. Supports drag-to-pan,
  * wheel / button / keyboard zoom, presets, and safe handling of empty or
  * unsupported expressions (never throws; shows a status message instead).
  */
-export default function MathGraph({ initialExpression = 'x*x' }) {
+const MathGraph = forwardRef(function MathGraph(
+  { initialExpression = 'x*x', showTracePoint = false, children = null },
+  ref
+) {
   const [expression, setExpression] = useState(initialExpression);
   const [viewport, setViewport] = useState(DEFAULT_VIEWPORT);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hoverPoint, setHoverPoint] = useState(null);
+  const [traceX, setTraceX] = useState(DEFAULT_TRACE_X);
 
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
+  const cursorRef = useRef(null);
   const dragRef = useRef(null);
   const sizeRef = useRef(size);
+  const viewportRef = useRef(viewport);
+  const fnRef = useRef(null);
 
   useEffect(() => {
     sizeRef.current = size;
   }, [size]);
 
+  useEffect(() => {
+    viewportRef.current = viewport;
+  }, [viewport]);
+
   const { status, fn } = useMemo(() => analyzeGraphExpression(expression), [expression]);
+
+  useEffect(() => {
+    fnRef.current = fn;
+  }, [fn]);
+
+  const trace = useMemo(
+    () => (showTracePoint && fn ? evaluateTrace(fn, traceX) : null),
+    [showTracePoint, fn, traceX]
+  );
 
   // Track container size; keep equal x/y scale when the canvas is resized
   useEffect(() => {
@@ -186,11 +268,11 @@ export default function MathGraph({ initialExpression = 'x*x' }) {
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     try {
-      drawGraph(ctx, size, viewport, fn);
+      drawGraph(ctx, size, viewport, fn, trace);
     } catch (err) {
       console.warn('MathGraph render failed:', err);
     }
-  }, [size, viewport, fn]);
+  }, [size, viewport, fn, trace]);
 
   // Wheel zoom needs a non-passive listener to prevent page scroll
   useEffect(() => {
@@ -240,6 +322,49 @@ export default function MathGraph({ initialExpression = 'x*x' }) {
   const resetView = useCallback(() => {
     setViewport(createDefaultViewport(sizeRef.current));
   }, []);
+
+  // G3-A: imperative control surface. Callers pass screen-pixel deltas only;
+  // the graph has no knowledge of hands, gestures or MediaPipe.
+  useImperativeHandle(
+    ref,
+    () => ({
+      panBy(dxPx, dyPx) {
+        if (!Number.isFinite(dxPx) || !Number.isFinite(dyPx)) return;
+        setViewport((prev) => panViewport(prev, sizeRef.current, dxPx, dyPx));
+      },
+      zoomBy(factor) {
+        zoomBy(factor);
+      },
+      reset() {
+        setViewport(createDefaultViewport(sizeRef.current));
+        setTraceX(DEFAULT_TRACE_X);
+      },
+      moveTraceBy(dxPx) {
+        if (!Number.isFinite(dxPx) || dxPx === 0) return;
+        const dxWorld = pixelsToWorldX(viewportRef.current, sizeRef.current, dxPx);
+        setTraceX((prev) => moveTracePoint(fnRef.current, prev, dxWorld));
+      },
+      /**
+       * Show a pointer at a unit position ({x, y} in [0, 1] of the canvas), or
+       * hide it with null. Updates the DOM directly to avoid per-frame renders.
+       */
+      setHandCursor(position, variant = 'idle') {
+        const el = cursorRef.current;
+        if (!el) return;
+        if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) {
+          el.style.display = 'none';
+          return;
+        }
+        const ux = Math.min(1, Math.max(0, position.x));
+        const uy = Math.min(1, Math.max(0, position.y));
+        el.style.display = 'block';
+        el.style.left = `${(ux * 100).toFixed(2)}%`;
+        el.style.top = `${(uy * 100).toFixed(2)}%`;
+        el.className = `math-graph-hand-cursor cursor-${variant}`;
+      },
+    }),
+    [zoomBy]
+  );
 
   const handleKeyDown = useCallback(
     (e) => {
@@ -316,6 +441,8 @@ export default function MathGraph({ initialExpression = 'x*x' }) {
         ))}
       </div>
 
+      {children}
+
       <div className="math-graph-canvas-wrap" ref={containerRef}>
         <canvas
           ref={canvasRef}
@@ -331,6 +458,7 @@ export default function MathGraph({ initialExpression = 'x*x' }) {
           onPointerLeave={() => setHoverPoint(null)}
           onKeyDown={handleKeyDown}
         />
+        <div ref={cursorRef} className="math-graph-hand-cursor cursor-idle" style={{ display: 'none' }} aria-hidden="true" />
         {status !== 'valid' && (
           <div className="math-graph-overlay-msg">
             {status === 'empty' ? 'No function' : 'Cannot plot this expression'}
@@ -352,6 +480,15 @@ export default function MathGraph({ initialExpression = 'x*x' }) {
             : 'Drag to pan · scroll to zoom'}
         </span>
       </div>
+      {showTracePoint && (
+        <div className="math-graph-trace-readout" id="math-graph-trace-readout" aria-live="off">
+          <span className="trace-dot" aria-hidden="true" />
+          Trace point {fn ? formatTracePoint(trace) : '— no function'}
+          {trace && trace.y === null && <span className="trace-undefined"> f(x) is undefined here</span>}
+        </div>
+      )}
     </div>
   );
-}
+});
+
+export default MathGraph;

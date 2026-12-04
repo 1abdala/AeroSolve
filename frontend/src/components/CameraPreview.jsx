@@ -5,6 +5,29 @@ import { saveDatasetSample, syncDatasetCorpus } from '../services/api';
 import ExpressionWorkspace from './ExpressionWorkspace';
 import GestureStudioPreview from './GestureStudioPreview';
 import MathGraph from './MathGraph';
+import GraphGestureStatus from './GraphGestureStatus';
+import {
+  createGraphGestureController,
+  stepGraphGestureController,
+  resetGraphGestureController,
+  updateGraphGestureSettings,
+  graphGestureUiKey,
+} from '../services/graphGestureController';
+import {
+  CALIBRATION_STATUS,
+  createIdleCalibration,
+  startCalibration,
+  stepCalibration,
+  isCalibrationActive,
+  assessHandDistance,
+  isNearFrameEdge,
+} from '../services/gestureCalibration';
+import {
+  extractHandAnchor,
+  hasUsableLandmarks,
+  computePalmCenter,
+  toMirroredUnit,
+} from '../services/handMotion';
 import {
   createInitialGestureMonitorState,
   applyGestureEventsToMonitor,
@@ -71,6 +94,93 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
     setGestureMonitorState((prev) => applyGestureEventsToMonitor(prev, events));
   }, []);
 
+  // G3-D: Gesture-to-graph interaction (Studio only). The controller and
+  // calibration are pure; the graph receives plain pixel actions via its ref.
+  const graphRef = useRef(null);
+  const graphControllerRef = useRef(createGraphGestureController());
+  const calibrationRef = useRef(createIdleCalibration());
+  const graphUiKeyRef = useRef('');
+  const [graphControlUi, setGraphControlUi] = useState(null);
+  const [calibrationUi, setCalibrationUi] = useState(() => createIdleCalibration());
+  const [graphSensitivity, setGraphSensitivity] = useState(1);
+
+  const handleGestureFrame = useCallback((frame) => {
+    const video = videoRef.current;
+    const frameAspect =
+      video && video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : undefined;
+    const f = { ...frame, frameAspect };
+    const graph = graphRef.current;
+
+    // Calibration takes priority; the graph is not controlled meanwhile
+    if (isCalibrationActive(calibrationRef.current)) {
+      const prevCal = calibrationRef.current;
+      const nextCal = stepCalibration(prevCal, f);
+      calibrationRef.current = nextCal;
+      if (
+        nextCal.status !== prevCal.status ||
+        Math.round(nextCal.progress * 20) !== Math.round(prevCal.progress * 20)
+      ) {
+        setCalibrationUi(nextCal);
+      }
+      if (nextCal.status === CALIBRATION_STATUS.DONE && nextCal.result) {
+        graphControllerRef.current = updateGraphGestureSettings(graphControllerRef.current, {
+          motion: { deadZone: nextCal.result.deadZone },
+        });
+      }
+      if (graph) {
+        graph.setHandCursor(
+          hasUsableLandmarks(f.landmarks) ? toMirroredUnit(computePalmCenter(f.landmarks)) : null,
+          'idle'
+        );
+      }
+      return;
+    }
+
+    const res = stepGraphGestureController(graphControllerRef.current, f);
+    graphControllerRef.current = res.state;
+    if (graph) {
+      for (const action of res.actions) {
+        if (action.type === 'PAN') graph.panBy(action.dxPx, action.dyPx);
+        else if (action.type === 'TRACE') graph.moveTraceBy(action.dxPx);
+        else if (action.type === 'RESET') graph.reset();
+      }
+      graph.setHandCursor(res.ui.cursor, res.ui.cursorVariant);
+    }
+
+    let framingHint = null;
+    if (res.ui.cursor) {
+      if (isNearFrameEdge(res.ui.cursor)) {
+        framingHint = 'edge';
+      } else {
+        const anchor = extractHandAnchor(f.landmarks, 'pan', frameAspect);
+        const distance = assessHandDistance(calibrationRef.current.result, anchor?.palmScale);
+        if (distance === 'too_close' || distance === 'too_far') framingHint = distance;
+      }
+    }
+
+    const key = `${graphGestureUiKey(res.ui)}|${framingHint}`;
+    if (key !== graphUiKeyRef.current) {
+      graphUiKeyRef.current = key;
+      setGraphControlUi({ ...res.ui, framingHint });
+    }
+  }, []);
+
+  const handleStartCalibration = useCallback(() => {
+    const ts = typeof performance !== 'undefined' ? performance.now() : 0;
+    const previousResult = calibrationRef.current.result || null;
+    const cal = { ...startCalibration(ts), result: previousResult };
+    calibrationRef.current = cal;
+    setCalibrationUi(cal);
+    graphControllerRef.current = resetGraphGestureController(graphControllerRef.current);
+    graphUiKeyRef.current = '';
+  }, []);
+
+  useEffect(() => {
+    graphControllerRef.current = updateGraphGestureSettings(graphControllerRef.current, {
+      sensitivity: graphSensitivity,
+    });
+  }, [graphSensitivity]);
+
   // Milestone 3 & 4: Hand Tracking, Air-Writing, and Stroke Processing Hook
   const {
     canvasRef,
@@ -99,11 +209,23 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
     enableGestureRecognition: activeView === 'studio',
     pauseAirWriting: activeView === 'studio',
     onGestureEvents: handleGestureEvents,
+    onGestureFrame: handleGestureFrame,
   });
+
+  // G3-D: Leaving Studio or stopping the camera always returns hand control to idle
+  useEffect(() => {
+    graphControllerRef.current = resetGraphGestureController(graphControllerRef.current);
+    graphUiKeyRef.current = '';
+    graphRef.current?.setHandCursor(null);
+  }, [activeView, cameraState]);
 
   const handleResetGestureMonitor = useCallback(() => {
     resetGestureRecognition();
     setGestureMonitorState(createInitialGestureMonitorState());
+    graphControllerRef.current = resetGraphGestureController(graphControllerRef.current);
+    graphUiKeyRef.current = '';
+    setGraphControlUi(null);
+    graphRef.current?.setHandCursor(null);
   }, [resetGestureRecognition]);
 
   // Milestone 4: Render normalized unit-box strokes on inspector canvas
@@ -1289,7 +1411,7 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
             {activeView === 'studio' ? (
               cameraState === 'active' ? (
                 <span className="hint-text ready-hint">
-                  Gesture recognition active — show Pinch, Open Palm, Two Fingers, Thumbs Up, or Fist.
+                  Hand control active — ✌ pan · 🤏 move trace point · ✋ release · ✊ then 👍 reset.
                 </span>
               ) : cameraState === 'idle' ? (
                 <span className="hint-text">
@@ -1527,8 +1649,18 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
         {/* G1-D: Gesture Studio Monitor (Mounted only in Studio view) */}
         {activeView === 'studio' && (
           <div className="studio-monitor-container" id="studio-monitor-container">
-            {/* G2-D: Function graph (mouse/keyboard pan & zoom; gesture control is out of G2 scope) */}
-            <MathGraph />
+            {/* G2-D / G3-D: Function graph with mouse/keyboard and hand control */}
+            <MathGraph ref={graphRef} showTracePoint>
+              <GraphGestureStatus
+                cameraActive={cameraState === 'active'}
+                ui={graphControlUi}
+                calibration={calibrationUi}
+                framingHint={graphControlUi?.framingHint || null}
+                sensitivity={graphSensitivity}
+                onSensitivityChange={setGraphSensitivity}
+                onCalibrate={handleStartCalibration}
+              />
+            </MathGraph>
             <GestureStudioPreview
               cameraState={cameraState}
               gestureState={gestureState}

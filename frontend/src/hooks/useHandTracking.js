@@ -65,6 +65,7 @@ export function useHandTracking({
   enableGestureRecognition = false,
   pauseAirWriting = false,
   onGestureEvents = null,
+  onGestureFrame = null,
 }) {
   const showDiagnosticsRef = useRef(showDiagnostics);
   useEffect(() => {
@@ -86,6 +87,12 @@ export function useHandTracking({
   useEffect(() => {
     onGestureEventsRef.current = onGestureEvents;
   }, [onGestureEvents]);
+
+  // G3-A: Optional per-frame gesture callback (fresh, confirmed, smoothed landmarks)
+  const onGestureFrameRef = useRef(onGestureFrame);
+  useEffect(() => {
+    onGestureFrameRef.current = onGestureFrame;
+  }, [onGestureFrame]);
 
   const [gestureState, setGestureState] = useState(() =>
     createGestureObserver({ enabled: enableGestureRecognition }).getSnapshot()
@@ -1433,6 +1440,25 @@ export function useHandTracking({
               }
               if (gestureRes.stateChanged) {
                 setGestureState(gestureRes);
+              }
+              // G3-A: per-frame data for the graph interaction controller.
+              // isFresh is false while bridging a dropout with the last known landmarks.
+              if (onGestureFrameRef.current) {
+                const isConfirmedFrame = Boolean(confirmed && confirmedLandmarks);
+                try {
+                  onGestureFrameRef.current({
+                    timestampMs: now,
+                    status: gestureRes.status,
+                    activeGesture: gestureRes.activeGesture,
+                    classification: gestureRes.classification,
+                    landmarks: isConfirmedFrame ? confirmedLandmarks : null,
+                    isConfirmed: isConfirmedFrame,
+                    isFresh: isConfirmedFrame && !isGraceActiveRef.current,
+                    events: gestureRes.events,
+                  });
+                } catch (err) {
+                  console.warn('onGestureFrame handler failed:', err);
+                }
               }
             }
           }

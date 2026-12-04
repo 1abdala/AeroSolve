@@ -6009,6 +6009,187 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* G3-A: Trace point readout & hand cursor */
+.math-graph-trace-readout {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-cyan);
+}
+
+.math-graph-trace-readout .trace-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  flex-shrink: 0;
+}
+
+.math-graph-trace-readout .trace-undefined {
+  color: var(--warning);
+  font-family: var(--font-sans);
+}
+
+.math-graph-hand-cursor {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  border: 2px solid rgba(242, 242, 242, 0.55);
+  background: rgba(242, 242, 242, 0.08);
+  pointer-events: none;
+  transition: border-color var(--transition-fast), opacity var(--transition-fast);
+}
+
+.math-graph-hand-cursor.cursor-active {
+  border-color: var(--accent-orange);
+  background: var(--accent-orange-subtle);
+}
+
+.math-graph-hand-cursor.cursor-frozen {
+  border-style: dashed;
+  opacity: 0.6;
+}
+
+/* G3-D: Hand control status strip */
+.graph-gesture-status {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+}
+
+.ggs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ggs-mode-chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  background: var(--bg-interactive);
+  color: var(--text-muted);
+  border: 1px solid transparent;
+}
+
+.ggs-mode-chip.mode-panning,
+.ggs-mode-chip.mode-dragging {
+  background: var(--accent-orange-subtle);
+  border-color: var(--accent-orange-border);
+  color: var(--accent-orange);
+}
+
+.ggs-mode-chip.is-frozen {
+  opacity: 0.7;
+}
+
+.ggs-mode-chip.mode-suspended,
+.ggs-mode-chip.mode-reset_pending {
+  background: var(--warning-bg);
+  border-color: var(--warning-border);
+  color: var(--warning);
+}
+
+.ggs-mode-chip.mode-calibrating {
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: var(--accent-cyan);
+}
+
+.ggs-cal-badge {
+  font-size: 0.75rem;
+  color: var(--text-faint);
+}
+
+.ggs-cal-badge.is-calibrated {
+  color: var(--success);
+}
+
+.ggs-calibrate-btn {
+  margin-left: auto;
+}
+
+.ggs-sensitivity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.ggs-sensitivity input[type='range'] {
+  width: 90px;
+  accent-color: var(--accent-orange);
+}
+
+.ggs-sensitivity-val {
+  font-family: var(--font-mono);
+  min-width: 2.6em;
+}
+
+.ggs-message {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  min-height: 1.2em;
+}
+
+.ggs-message-notice {
+  color: var(--success);
+}
+
+.ggs-message-calibrating {
+  color: var(--accent-cyan);
+}
+
+.ggs-message-warning {
+  color: var(--warning);
+}
+
+.ggs-reset-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.ggs-reset-pending {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.ggs-progress {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg-interactive);
+  overflow: hidden;
+}
+
+.ggs-progress-fill {
+  height: 100%;
+  background: var(--accent-orange);
+  transition: width 80ms linear;
+}
+
+.ggs-progress-calibration .ggs-progress-fill {
+  background: var(--accent-cyan);
+}
+
+.ggs-progress-confirm .ggs-progress-fill {
+  background: var(--success);
+}
+
 .badge-gesture-active {
   background: rgba(255, 138, 50, 0.16);
   color: #FF8A32;
