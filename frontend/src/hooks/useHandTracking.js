@@ -597,7 +597,9 @@ export function useHandTracking({
         }
 
         // 4. Highlight Index Fingertip (Landmark 8) with Target Reticle & Pinch/Tracer State
-        if (indexTip) {
+        // (air-writing UI: hidden while air-writing is paused, e.g. in Gesture Studio,
+        // where "Pinch to write" would contradict the Studio's own pinch meaning)
+        if (indexTip && !pauseAirWritingRef.current) {
           const tipX = (1 - indexTip.x) * canvasWidth;
           const tipY = indexTip.y * canvasHeight;
           const now = performance.now();

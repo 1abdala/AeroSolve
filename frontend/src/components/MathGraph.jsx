@@ -28,6 +28,7 @@ import {
   pixelsToWorldX,
   formatTracePoint,
 } from '../services/graphTrace';
+import { clipLineToViewport, isPointerClick, getMajorGridStep } from '../services/constructionOverlay';
 
 const PRESETS = ['x*x', '2*x - 3', '1/x', 'x*x*x - 3*x'];
 const ZOOM_STEP = 1.25;
@@ -45,12 +46,12 @@ const COLORS = {
   traceGuide: 'rgba(56, 189, 248, 0.35)',
 };
 
-function drawGraph(ctx, size, vp, fn, trace) {
+function drawGraph(ctx, size, vp, fn, trace, overlay) {
   const { width, height } = size;
   ctx.fillStyle = COLORS.background;
   ctx.fillRect(0, 0, width, height);
 
-  const xStep = computeGridStep(vp.xMax - vp.xMin, Math.max(4, Math.round(width / 70)));
+  const xStep = getMajorGridStep(vp, size);
   const yStep = computeGridStep(vp.yMax - vp.yMin, Math.max(4, Math.round(height / 70)));
   const xTicks = generateTicks(vp.xMin, vp.xMax, xStep);
   const yTicks = generateTicks(vp.yMin, vp.yMax, yStep);
@@ -149,7 +150,113 @@ function drawGraph(ctx, size, vp, fn, trace) {
     ctx.stroke();
   }
 
+  if (overlay) drawConstructionOverlay(ctx, size, vp, overlay);
   if (trace) drawTracePoint(ctx, size, vp, trace);
+}
+
+// GB3-A: target marker colours (mouse hover vs. hand aiming states)
+const TARGET_COLORS = {
+  mouse: 'rgba(242, 242, 242, 0.85)',
+  'hand-ready': '#38bdf8',
+  'hand-unstable': 'rgba(158, 163, 172, 0.8)',
+  'hand-locked': '#FF8A32',
+};
+
+function clampLabel(value, min, max) {
+  return Math.min(Math.max(value, min), max);
+}
+
+/**
+ * GB2: construction overlay — straight lines (clipped to the viewport, drawn
+ * without the function evaluator so x = c works), placed points and the
+ * placement target.
+ */
+function drawConstructionOverlay(ctx, size, vp, overlay) {
+  ctx.save();
+  ctx.font = '12px "JetBrains Mono", monospace';
+
+  for (const line of overlay.lines || []) {
+    const seg = clipLineToViewport(line, vp);
+    if (!seg) continue;
+    const a = worldToScreen(vp, size, seg.x1, seg.y1);
+    const b = worldToScreen(vp, size, seg.x2, seg.y2);
+    ctx.strokeStyle = line.color || '#FF8A32';
+    const live = line.style === 'animated-live';
+    ctx.lineWidth = live ? 4.5 : line.style === 'animated' ? 3.25 : line.style === 'dashed' ? 2 : 2.25;
+    ctx.shadowColor = live ? line.color || '#FF8A32' : 'transparent';
+    ctx.shadowBlur = live ? 12 : 0;
+    ctx.setLineDash(line.style === 'dashed' ? [8, 6] : line.style === 'original' ? [4, 6] : []);
+    ctx.globalAlpha = line.style === 'original' ? 0.55 : 1;
+    ctx.beginPath();
+    ctx.moveTo(a.px, a.py);
+    ctx.lineTo(b.px, b.py);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    if (line.label) {
+      const t = 0.82;
+      const lx = a.px + (b.px - a.px) * t;
+      const ly = a.py + (b.py - a.py) * t;
+      ctx.setLineDash([]);
+      ctx.fillStyle = line.color || '#FF8A32';
+      ctx.textAlign = lx > size.width - 140 ? 'right' : 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(line.label, clampLabel(lx + (ctx.textAlign === 'left' ? 6 : -6), 4, size.width - 4), clampLabel(ly - 6, 16, size.height - 4));
+    }
+  }
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+
+  for (const pt of overlay.points || []) {
+    if (pt.x < vp.xMin || pt.x > vp.xMax || pt.y < vp.yMin || pt.y > vp.yMax) continue;
+    const { px, py } = worldToScreen(vp, size, pt.x, pt.y);
+    ctx.fillStyle = pt.color || '#FF8A32';
+    ctx.strokeStyle = '#202226';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    if (pt.label) {
+      ctx.fillStyle = '#F2F2F2';
+      ctx.textAlign = px > size.width - 120 ? 'right' : 'left';
+      ctx.textBaseline = 'top';
+      ctx.fillText(pt.label, clampLabel(px + (ctx.textAlign === 'left' ? 9 : -9), 4, size.width - 4), clampLabel(py + 7, 4, size.height - 16));
+    }
+  }
+
+  const target = overlay.target;
+  if (target && target.x >= vp.xMin && target.x <= vp.xMax && target.y >= vp.yMin && target.y <= vp.yMax) {
+    const { px, py } = worldToScreen(vp, size, target.x, target.y);
+    const color = TARGET_COLORS[target.variant] || TARGET_COLORS.mouse;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = target.variant === 'hand-locked' ? 2.5 : 1.5;
+    ctx.setLineDash(target.variant === 'hand-unstable' ? [3, 3] : []);
+    if (target.variant === 'hand-locked') {
+      ctx.fillStyle = 'rgba(255, 138, 50, 0.25)';
+      ctx.beginPath();
+      ctx.arc(px, py, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(px, py, 8, 0, Math.PI * 2);
+    ctx.moveTo(px - 14, py);
+    ctx.lineTo(px - 4, py);
+    ctx.moveTo(px + 4, py);
+    ctx.lineTo(px + 14, py);
+    ctx.moveTo(px, py - 14);
+    ctx.lineTo(px, py - 4);
+    ctx.moveTo(px, py + 4);
+    ctx.lineTo(px, py + 14);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (target.label) {
+      ctx.fillStyle = color;
+      ctx.textAlign = px > size.width - 90 ? 'right' : 'left';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(target.label, clampLabel(px + (ctx.textAlign === 'left' ? 12 : -12), 4, size.width - 4), clampLabel(py - 10, 16, size.height - 4));
+    }
+  }
+  ctx.restore();
 }
 
 /**
@@ -202,7 +309,14 @@ function drawTracePoint(ctx, size, vp, trace) {
  * unsupported expressions (never throws; shows a status message instead).
  */
 const MathGraph = forwardRef(function MathGraph(
-  { initialExpression = 'x*x', showTracePoint = false, children = null },
+  {
+    initialExpression = 'x*x',
+    showTracePoint = false,
+    children = null,
+    overlay = null,
+    onCanvasClick = null,
+    onCanvasHover = null,
+  },
   ref
 ) {
   const [expression, setExpression] = useState(initialExpression);
@@ -232,6 +346,21 @@ const MathGraph = forwardRef(function MathGraph(
   useEffect(() => {
     fnRef.current = fn;
   }, [fn]);
+
+  // GB2: optional construction callbacks (kept in refs so handlers stay stable)
+  const onCanvasClickRef = useRef(onCanvasClick);
+  const onCanvasHoverRef = useRef(onCanvasHover);
+  useEffect(() => {
+    onCanvasClickRef.current = onCanvasClick;
+    onCanvasHoverRef.current = onCanvasHover;
+  }, [onCanvasClick, onCanvasHover]);
+  // Clear any hover target held by the parent when the graph unmounts
+  useEffect(() => {
+    const hoverRef = onCanvasHoverRef;
+    return () => {
+      if (hoverRef.current) hoverRef.current(null, null);
+    };
+  }, []);
 
   const trace = useMemo(
     () => (showTracePoint && fn ? evaluateTrace(fn, traceX) : null),
@@ -268,11 +397,11 @@ const MathGraph = forwardRef(function MathGraph(
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     try {
-      drawGraph(ctx, size, viewport, fn, trace);
+      drawGraph(ctx, size, viewport, fn, trace, overlay);
     } catch (err) {
       console.warn('MathGraph render failed:', err);
     }
-  }, [size, viewport, fn, trace]);
+  }, [size, viewport, fn, trace, overlay]);
 
   // Wheel zoom needs a non-passive listener to prevent page scroll
   useEffect(() => {
@@ -290,29 +419,75 @@ const MathGraph = forwardRef(function MathGraph(
     return () => canvas.removeEventListener('wheel', onWheel);
   }, []);
 
+  // Canvas pixel -> graph coordinates with the current viewport and size
+  const canvasToWorld = useCallback((px, py) => {
+    const s = sizeRef.current;
+    if (!(s.width > 0) || !(s.height > 0)) return null;
+    return screenToWorld(viewportRef.current, s, px, py);
+  }, []);
+
   const handlePointerDown = useCallback((e) => {
     if (e.button !== undefined && e.button !== 0) return;
-    dragRef.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    // With a click handler, panning starts only after a small movement so a
+    // click places instead of nudging the view. Without one, behaviour is unchanged.
+    const clickMode = Boolean(onCanvasClickRef.current);
+    dragRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      startX: e.clientX,
+      startY: e.clientY,
+      id: e.pointerId,
+      panning: !clickMode,
+    };
     e.currentTarget.setPointerCapture?.(e.pointerId);
   }, []);
 
-  const handlePointerMove = useCallback((e) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const px = e.clientX - rect.left;
-    const py = e.clientY - rect.top;
-    const drag = dragRef.current;
-    if (drag && drag.id === e.pointerId) {
-      const dx = e.clientX - drag.x;
-      const dy = e.clientY - drag.y;
-      drag.x = e.clientX;
-      drag.y = e.clientY;
-      setViewport((prev) => panViewport(prev, sizeRef.current, dx, dy));
-    }
-    setHoverPoint({ px, py });
-  }, []);
+  const handlePointerMove = useCallback(
+    (e) => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+      const drag = dragRef.current;
+      if (drag && drag.id === e.pointerId) {
+        if (!drag.panning && !isPointerClick(e.clientX - drag.startX, e.clientY - drag.startY)) {
+          drag.panning = true;
+        }
+        if (drag.panning) {
+          const dx = e.clientX - drag.x;
+          const dy = e.clientY - drag.y;
+          drag.x = e.clientX;
+          drag.y = e.clientY;
+          setViewport((prev) => panViewport(prev, sizeRef.current, dx, dy));
+        }
+      }
+      setHoverPoint({ px, py });
+      if (onCanvasHoverRef.current) {
+        const world = canvasToWorld(px, py);
+        if (world) onCanvasHoverRef.current(world, { majorStep: getMajorGridStep(viewportRef.current, sizeRef.current) });
+      }
+    },
+    [canvasToWorld]
+  );
 
-  const endDrag = useCallback((e) => {
-    if (dragRef.current && dragRef.current.id === e.pointerId) dragRef.current = null;
+  const endDrag = useCallback(
+    (e) => {
+      const drag = dragRef.current;
+      if (!drag || drag.id !== e.pointerId) return;
+      dragRef.current = null;
+      if (e.type === 'pointerup' && !drag.panning && onCanvasClickRef.current) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const world = canvasToWorld(e.clientX - rect.left, e.clientY - rect.top);
+        if (world) {
+          onCanvasClickRef.current(world, { majorStep: getMajorGridStep(viewportRef.current, sizeRef.current) });
+        }
+      }
+    },
+    [canvasToWorld]
+  );
+
+  const handlePointerLeave = useCallback(() => {
+    setHoverPoint(null);
+    if (onCanvasHoverRef.current) onCanvasHoverRef.current(null, null);
   }, []);
 
   const zoomBy = useCallback((factor) => {
@@ -338,6 +513,17 @@ const MathGraph = forwardRef(function MathGraph(
       reset() {
         setViewport(createDefaultViewport(sizeRef.current));
         setTraceX(DEFAULT_TRACE_X);
+      },
+      /** GB3-A: current viewport and canvas size (read-only copies) for hand aiming. */
+      getView() {
+        const s = sizeRef.current;
+        const vp = viewportRef.current;
+        if (!s || !vp) return null;
+        return { viewport: { ...vp }, size: { width: s.width, height: s.height } };
+      },
+      /** GB2: replace the plotted expression (e.g. "Plot as function"). */
+      setExpression(nextExpression) {
+        if (typeof nextExpression === 'string') setExpression(nextExpression);
       },
       moveTraceBy(dxPx) {
         if (!Number.isFinite(dxPx) || dxPx === 0) return;
@@ -446,7 +632,7 @@ const MathGraph = forwardRef(function MathGraph(
       <div className="math-graph-canvas-wrap" ref={containerRef}>
         <canvas
           ref={canvasRef}
-          className="math-graph-canvas"
+          className={`math-graph-canvas${onCanvasClick ? ' is-placing' : ''}`}
           id="math-graph-canvas"
           tabIndex={0}
           role="img"
@@ -455,7 +641,7 @@ const MathGraph = forwardRef(function MathGraph(
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
-          onPointerLeave={() => setHoverPoint(null)}
+          onPointerLeave={handlePointerLeave}
           onKeyDown={handleKeyDown}
         />
         <div ref={cursorRef} className="math-graph-hand-cursor cursor-idle" style={{ display: 'none' }} aria-hidden="true" />

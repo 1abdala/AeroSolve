@@ -6,6 +6,50 @@ import ExpressionWorkspace from './ExpressionWorkspace';
 import GestureStudioPreview from './GestureStudioPreview';
 import MathGraph from './MathGraph';
 import GraphGestureStatus from './GraphGestureStatus';
+import GraphBuilderToolbar from './GraphBuilderToolbar';
+import GraphConstructionPanel from './GraphConstructionPanel';
+import SlopeAnimationPanel from './SlopeAnimationPanel';
+import { STUDIO_MODES, routeGestureFrame } from '../services/gestureRouting';
+import {
+  createConstructionState,
+  placePoint,
+  undoPlacement,
+  restartConstruction,
+  confirmConstruction,
+  exitConstruction,
+  addDerivedConstruction,
+  replaceConstruction,
+} from '../services/graphConstructionController';
+import {
+  createSlopeAnimation,
+  getAnimatedLine,
+  toggleAnimation,
+  increaseSlope,
+  decreaseSlope,
+  setLiveSlope,
+  resetAnimation,
+  setAnimationStep,
+  toAnimatedSummary,
+} from '../services/slopeAnimation';
+import { buildConstructionOverlay, getMajorGridStep } from '../services/constructionOverlay';
+import { createAimingState, resetAimingState, stepAiming, aimUiKey, AIM_STATUS } from '../services/handAiming';
+import {
+  createBuilderGestureController,
+  resetBuilderGestureController,
+  stepBuilderGestureController,
+  builderGestureUiKey,
+  BUILDER_ACTIONS,
+} from '../services/builderGestureController';
+import { formatPoint } from '../services/graphConstruction';
+import {
+  createSlopeGestureController,
+  resetSlopeGestureController,
+  stepSlopeGestureController,
+  slopeGestureUiKey,
+  SLOPE_ACTIONS,
+} from '../services/slopeGestureController';
+import { ANIMATION_STATUS } from '../services/slopeAnimation';
+import { resolveSnapStep, snapPoint, CONSTRUCTION_KINDS } from '../services/graphConstruction';
 import {
   createGraphGestureController,
   stepGraphGestureController,
@@ -104,7 +148,80 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
   const [calibrationUi, setCalibrationUi] = useState(() => createIdleCalibration());
   const [graphSensitivity, setGraphSensitivity] = useState(1);
 
-  const handleGestureFrame = useCallback((frame) => {
+  // GB2: Studio mode (Explore = G3 hand control, Builder = line construction)
+  const [studioMode, setStudioMode] = useState(STUDIO_MODES.EXPLORE);
+  const studioModeRef = useRef(STUDIO_MODES.EXPLORE);
+  const [construction, setConstruction] = useState(() => createConstructionState());
+  const [builderTarget, setBuilderTarget] = useState(null);
+  const [builderSnapStep, setBuilderSnapStep] = useState(0);
+  // GB4-B: slope animation working copy (JSON-safe; never the original record)
+  const [slopeAnim, setSlopeAnim] = useState(null);
+  // GB4-C: live hand control of the slope (pinch-and-move / fist toggle)
+  const slopeGestureRef = useRef(createSlopeGestureController());
+  const slopeGestureKeyRef = useRef('');
+  const [slopeGestureUi, setSlopeGestureUi] = useState(null);
+  const slopeAnimRef = useRef(null);
+  useEffect(() => {
+    slopeAnimRef.current = slopeAnim;
+  }, [slopeAnim]);
+
+  // GB3-A: hand aiming (Builder only). Aiming never places points.
+  const aimingRef = useRef(createAimingState());
+  const aimKeyRef = useRef('');
+  const [handAim, setHandAim] = useState(null);
+
+  // GB3-B: hand gesture placement (pinch / thumbs-up / fist). The controller is
+  // pure; actions are applied with the same GB2 functions the mouse uses.
+  const builderGestureRef = useRef(createBuilderGestureController());
+  const builderGestureKeyRef = useRef('');
+  const [builderGestureUi, setBuilderGestureUi] = useState(null);
+  const constructionRef = useRef(construction);
+  useEffect(() => {
+    constructionRef.current = construction;
+  }, [construction]);
+
+  // GB3-B: apply a gesture command through the GB2 construction functions
+  const applyBuilderGestureAction = useCallback((action) => {
+    if (action.type === BUILDER_ACTIONS.PLACE) {
+      setConstruction((prev) => {
+        const next = placePoint(prev, action.world, action.snapStep);
+        if (next.points.length > prev.points.length || (next.preview && !prev.preview)) {
+          const label = next.points.length === 1 ? 'P1' : 'P2';
+          const point = next.points[next.points.length - 1];
+          return { ...next, message: { type: 'success', text: `${label} placed by pinch at ${formatPoint(point)}.` } };
+        }
+        return next;
+      });
+    } else if (action.type === BUILDER_ACTIONS.CONFIRM) {
+      setConstruction((prev) => confirmConstruction(prev));
+    } else if (action.type === BUILDER_ACTIONS.UNDO) {
+      setConstruction((prev) => undoPlacement(prev));
+    } else if (action.type === BUILDER_ACTIONS.FEEDBACK) {
+      setConstruction((prev) => ({
+        ...prev,
+        message: { type: action.level === 'error' ? 'error' : 'info', text: action.text },
+      }));
+    }
+  }, []);
+
+  // GB4-C: apply a slope gesture command through the GB4-A functions
+  const applySlopeGestureAction = useCallback((action) => {
+    setSlopeAnim((prev) => {
+      if (!prev) return prev;
+      // live hand control: absolute slope (functional update, so never stale)
+      if (action.type === SLOPE_ACTIONS.SET_SLOPE) return setLiveSlope(prev, action.slope);
+      if (action.type === SLOPE_ACTIONS.TOGGLE) return toggleAnimation(prev);
+      if (action.type === SLOPE_ACTIONS.FEEDBACK) {
+        return { ...prev, message: { type: action.level === 'error' ? 'error' : 'info', text: action.text } };
+      }
+      return prev;
+    });
+  }, []);
+
+  const handleGestureFrame = useCallback((rawFrame) => {
+    // GB2: Explore receives the frame unchanged; Builder strips pinch/fist/
+    // thumbs-up so G3 cannot start trace dragging or a reset there.
+    const { exploreFrame: frame, builderFrame } = routeGestureFrame(rawFrame, studioModeRef.current);
     const video = videoRef.current;
     const frameAspect =
       video && video.videoWidth > 0 && video.videoHeight > 0 ? video.videoWidth / video.videoHeight : undefined;
@@ -133,6 +250,14 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
           'idle'
         );
       }
+      // GB3-A/B: no aiming or gesture placement while calibrating
+      aimingRef.current = resetAimingState(aimingRef.current);
+      builderGestureRef.current = resetBuilderGestureController(builderGestureRef.current);
+      slopeGestureRef.current = resetSlopeGestureController(slopeGestureRef.current);
+      if (aimKeyRef.current !== 'calibrating') {
+        aimKeyRef.current = 'calibrating';
+        setHandAim(null);
+      }
       return;
     }
 
@@ -145,6 +270,60 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
         else if (action.type === 'RESET') graph.reset();
       }
       graph.setHandCursor(res.ui.cursor, res.ui.cursorVariant);
+    }
+
+    // GB3-A: Builder hand aiming. The cursor shows the aiming position (active
+    // region mapping) instead of the G3 cursor, so cursor and target agree.
+    if (builderFrame && graph && studioModeRef.current === STUDIO_MODES.BUILDER) {
+      const view = graph.getView();
+      const snapStep = view ? resolveSnapStep(getMajorGridStep(view.viewport, view.size)) : 0;
+      const aimRes = stepAiming(aimingRef.current, builderFrame, view ? { ...view, snapStep } : null);
+      aimingRef.current = aimRes.state;
+      const aim = aimRes.aim;
+      const cursorVariant = aim.status === AIM_STATUS.LOCKED ? 'drag' : aim.ready ? 'pan' : 'idle';
+      graph.setHandCursor(aim.cursor, cursorVariant);
+      const aimKey = aimUiKey(aim);
+      if (aimKey !== aimKeyRef.current) {
+        aimKeyRef.current = aimKey;
+        setHandAim(aim);
+      }
+
+      // GB3-B: gesture placement (Builder mode only)
+      if (studioModeRef.current === STUDIO_MODES.BUILDER) {
+        const cs = constructionRef.current;
+        const g = stepBuilderGestureController(builderGestureRef.current, builderFrame, aim, {
+          pointCount: cs.points.length,
+          hasPreview: Boolean(cs.preview),
+        });
+        builderGestureRef.current = g.state;
+        for (const action of g.actions) applyBuilderGestureAction(action);
+        const gKey = builderGestureUiKey(g.ui);
+        if (gKey !== builderGestureKeyRef.current) {
+          builderGestureKeyRef.current = gKey;
+          setBuilderGestureUi(g.ui);
+        }
+      }
+    }
+
+    // GB4-C: live hand control of the slope (Slope Animation mode only)
+    if (builderFrame && studioModeRef.current === STUDIO_MODES.ANIMATE && slopeAnimRef.current) {
+      const anim = slopeAnimRef.current;
+      const sg = stepSlopeGestureController(
+        slopeGestureRef.current,
+        { ...builderFrame, frameAspect },
+        {
+          running: anim.status === ANIMATION_STATUS.RUNNING,
+          slope: getAnimatedLine(anim).slopeValue, // used only when a grab starts
+          maxAbsSlope: anim.maxAbsSlope,
+        }
+      );
+      slopeGestureRef.current = sg.state;
+      for (const action of sg.actions) applySlopeGestureAction(action);
+      const sKey = slopeGestureUiKey(sg.ui);
+      if (sKey !== slopeGestureKeyRef.current) {
+        slopeGestureKeyRef.current = sKey;
+        setSlopeGestureUi(sg.ui);
+      }
     }
 
     let framingHint = null;
@@ -163,7 +342,129 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
       graphUiKeyRef.current = key;
       setGraphControlUi({ ...res.ui, framingHint });
     }
+  }, [applyBuilderGestureAction, applySlopeGestureAction]);
+
+  // GB2: explicit, click-based mode switching. Any in-progress G3 interaction
+  // and the active (unconfirmed) construction are dropped; confirmed lines stay.
+  const handleStudioModeChange = useCallback((nextMode) => {
+    if (nextMode === studioModeRef.current) return;
+    studioModeRef.current = nextMode;
+    setStudioMode(nextMode);
+    graphControllerRef.current = resetGraphGestureController(graphControllerRef.current);
+    graphUiKeyRef.current = '';
+    setGraphControlUi(null);
+    graphRef.current?.setHandCursor(null);
+    setConstruction((prev) => exitConstruction(prev));
+    setBuilderTarget(null);
+    aimingRef.current = resetAimingState(aimingRef.current);
+    aimKeyRef.current = '';
+    setHandAim(null);
+    builderGestureRef.current = resetBuilderGestureController(builderGestureRef.current);
+    builderGestureKeyRef.current = '';
+    setBuilderGestureUi(null);
+    // GB4-B: leaving animation discards the working copy (the original is untouched)
+    if (nextMode !== STUDIO_MODES.ANIMATE) setSlopeAnim(null);
+    slopeGestureRef.current = resetSlopeGestureController(slopeGestureRef.current); // GB4-C
+    slopeGestureKeyRef.current = '';
+    setSlopeGestureUi(null);
   }, []);
+
+  // GB4-B: slope animation of a working copy
+  const handleStartSlopeAnimation = useCallback(
+    (record) => {
+      const res = createSlopeAnimation(record);
+      if (!res.ok) {
+        setConstruction((prev) => ({ ...prev, message: { type: 'error', text: res.message } }));
+        return;
+      }
+      handleStudioModeChange(STUDIO_MODES.ANIMATE);
+      setSlopeAnim(res.state);
+    },
+    [handleStudioModeChange]
+  );
+  const handleSlopeToggle = useCallback(() => setSlopeAnim((prev) => (prev ? toggleAnimation(prev) : prev)), []);
+  const handleSlopeIncrease = useCallback(() => setSlopeAnim((prev) => (prev ? increaseSlope(prev) : prev)), []);
+  const handleSlopeDecrease = useCallback(() => setSlopeAnim((prev) => (prev ? decreaseSlope(prev) : prev)), []);
+  const handleSlopeReset = useCallback(() => setSlopeAnim((prev) => (prev ? resetAnimation(prev) : prev)), []);
+  const handleSlopeStep = useCallback((step) => setSlopeAnim((prev) => (prev ? setAnimationStep(prev, step) : prev)), []);
+  const handleSlopeFinish = useCallback(() => {
+    const label = slopeAnim?.sourceLabel || 'The line';
+    handleStudioModeChange(STUDIO_MODES.BUILDER);
+    setConstruction((prev) => ({
+      ...prev,
+      message: { type: 'info', text: `Animation finished without saving — ${label} is unchanged.` },
+    }));
+  }, [slopeAnim, handleStudioModeChange]);
+  const handleSlopeSaveNew = useCallback(() => {
+    if (!slopeAnim) return;
+    const summary = toAnimatedSummary(slopeAnim);
+    const from = slopeAnim.sourceLabel;
+    handleStudioModeChange(STUDIO_MODES.BUILDER);
+    setConstruction((prev) => addDerivedConstruction(prev, summary, from));
+  }, [slopeAnim, handleStudioModeChange]);
+  const handleSlopeReplace = useCallback(() => {
+    if (!slopeAnim) return;
+    const summary = toAnimatedSummary(slopeAnim);
+    const { sourceId, sourceLabel } = slopeAnim;
+    handleStudioModeChange(STUDIO_MODES.BUILDER);
+    setConstruction((prev) => replaceConstruction(prev, sourceId, summary, sourceLabel));
+  }, [slopeAnim, handleStudioModeChange]);
+
+  const handleBuilderHover = useCallback((world, info) => {
+    if (!world) {
+      setBuilderTarget(null);
+      return;
+    }
+    const step = resolveSnapStep(info?.majorStep);
+    const snapped = step > 0 ? snapPoint(world, step) : { x: world.x, y: world.y };
+    setBuilderSnapStep(step);
+    setBuilderTarget((prev) => (prev && prev.x === snapped.x && prev.y === snapped.y ? prev : snapped));
+  }, []);
+
+  const handleBuilderClick = useCallback((world, info) => {
+    const step = resolveSnapStep(info?.majorStep);
+    setBuilderSnapStep(step);
+    setConstruction((prev) => placePoint(prev, world, step));
+  }, []);
+
+  const handleConfirmConstruction = useCallback(() => setConstruction((prev) => confirmConstruction(prev)), []);
+  const handleUndoPlacement = useCallback(() => setConstruction((prev) => undoPlacement(prev)), []);
+  const handleRestartConstruction = useCallback(() => setConstruction((prev) => restartConstruction(prev)), []);
+  const handleExitBuilder = useCallback(() => handleStudioModeChange(STUDIO_MODES.EXPLORE), [handleStudioModeChange]);
+
+  const handlePlotConstruction = useCallback((record) => {
+    if (!record || !record.plottable || record.kind === CONSTRUCTION_KINDS.VERTICAL) return;
+    graphRef.current?.setExpression(record.expression);
+    setConstruction((prev) => ({
+      ...prev,
+      message: { type: 'success', text: `${record.label} plotted as y = ${record.expression}` },
+    }));
+  }, []);
+
+  const isBuilderMode = studioMode === STUDIO_MODES.BUILDER;
+  // GB3-A: a live hand aim (camera on, Studio) takes precedence over mouse hover
+  const activeHandAim =
+    isBuilderMode && cameraState === 'active' && activeView === 'studio' && handAim && handAim.world ? handAim : null;
+  const displayTarget = useMemo(() => {
+    if (activeHandAim) {
+      const variant =
+        activeHandAim.status === AIM_STATUS.LOCKED ? 'hand-locked' : activeHandAim.ready ? 'hand-ready' : 'hand-unstable';
+      return { x: activeHandAim.world.x, y: activeHandAim.world.y, variant };
+    }
+    return builderTarget ? { ...builderTarget, variant: 'mouse' } : null;
+  }, [activeHandAim, builderTarget]);
+  const isAnimateMode = studioMode === STUDIO_MODES.ANIMATE && Boolean(slopeAnim);
+  const animatedLine = useMemo(() => (isAnimateMode ? getAnimatedLine(slopeAnim) : null), [isAnimateMode, slopeAnim]);
+  const constructionOverlay = useMemo(() => {
+    if (isAnimateMode) {
+      return buildConstructionOverlay(construction, null, {
+        sourceId: slopeAnim.sourceId,
+        line: animatedLine,
+        live: Boolean(cameraState === 'active' && slopeGestureUi && slopeGestureUi.grabbed),
+      });
+    }
+    return isBuilderMode ? buildConstructionOverlay(construction, construction.preview ? null : displayTarget) : null;
+  }, [isBuilderMode, isAnimateMode, construction, displayTarget, slopeAnim, animatedLine, cameraState, slopeGestureUi]);
 
   const handleStartCalibration = useCallback(() => {
     const ts = typeof performance !== 'undefined' ? performance.now() : 0;
@@ -214,6 +515,12 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
 
   // G3-D: Leaving Studio or stopping the camera always returns hand control to idle
   useEffect(() => {
+    aimingRef.current = resetAimingState(aimingRef.current); // GB3-A (displayed aim is derived from cameraState/activeView)
+    aimKeyRef.current = '';
+    builderGestureRef.current = resetBuilderGestureController(builderGestureRef.current); // GB3-B
+    builderGestureKeyRef.current = '';
+    slopeGestureRef.current = resetSlopeGestureController(slopeGestureRef.current); // GB4-C
+    slopeGestureKeyRef.current = '';
     graphControllerRef.current = resetGraphGestureController(graphControllerRef.current);
     graphUiKeyRef.current = '';
     graphRef.current?.setHandCursor(null);
@@ -1650,7 +1957,14 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
         {activeView === 'studio' && (
           <div className="studio-monitor-container" id="studio-monitor-container">
             {/* G2-D / G3-D: Function graph with mouse/keyboard and hand control */}
-            <MathGraph ref={graphRef} showTracePoint>
+            <GraphBuilderToolbar mode={studioMode} onModeChange={handleStudioModeChange} tool={construction.tool} />
+            <MathGraph
+              ref={graphRef}
+              showTracePoint
+              overlay={constructionOverlay}
+              onCanvasClick={isBuilderMode ? handleBuilderClick : null}
+              onCanvasHover={isBuilderMode ? handleBuilderHover : null}
+            >
               <GraphGestureStatus
                 cameraActive={cameraState === 'active'}
                 ui={graphControlUi}
@@ -1661,6 +1975,37 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
                 onCalibrate={handleStartCalibration}
               />
             </MathGraph>
+            {isBuilderMode && (
+              <GraphConstructionPanel
+                construction={construction}
+                target={displayTarget}
+                snapStep={activeHandAim ? activeHandAim.snapStep : builderSnapStep}
+                handAim={cameraState === 'active' ? handAim : null}
+                gestureUi={cameraState === 'active' ? builderGestureUi : null}
+                cameraActive={cameraState === 'active'}
+                onConfirm={handleConfirmConstruction}
+                onUndo={handleUndoPlacement}
+                onRestart={handleRestartConstruction}
+                onExit={handleExitBuilder}
+                onPlot={handlePlotConstruction}
+                onAnimate={handleStartSlopeAnimation}
+              />
+            )}
+            {isAnimateMode && (
+              <SlopeAnimationPanel
+                animation={slopeAnim}
+                cameraActive={cameraState === 'active'}
+                gestureUi={cameraState === 'active' ? slopeGestureUi : null}
+                onToggle={handleSlopeToggle}
+                onIncrease={handleSlopeIncrease}
+                onDecrease={handleSlopeDecrease}
+                onReset={handleSlopeReset}
+                onFinish={handleSlopeFinish}
+                onSaveNew={handleSlopeSaveNew}
+                onReplace={handleSlopeReplace}
+                onStepChange={handleSlopeStep}
+              />
+            )}
             <GestureStudioPreview
               cameraState={cameraState}
               gestureState={gestureState}

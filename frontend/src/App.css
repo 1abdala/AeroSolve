@@ -6525,3 +6525,483 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* GB2: Gesture Graph Builder — mode toolbar, placement cursor, construction panel */
+.graph-builder-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gbt-mode-toggle {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: 999px;
+}
+
+.gbt-mode-btn,
+.gbt-tool-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 6px 14px;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.gbt-mode-btn:hover,
+.gbt-tool-btn:hover {
+  color: var(--text-main);
+}
+
+.gbt-mode-btn.is-active,
+.gbt-tool-btn.is-active {
+  background: var(--accent-orange-subtle);
+  border-color: var(--accent-orange-border);
+  color: var(--accent-orange);
+}
+
+.gbt-mode-btn:focus-visible,
+.gbt-tool-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.gbt-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gbt-tools-label {
+  color: var(--text-faint);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.math-graph-canvas.is-placing {
+  cursor: crosshair;
+}
+
+.math-graph-canvas.is-placing:active {
+  cursor: grabbing;
+}
+
+.graph-construction-panel {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gcp-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gcp-step {
+  color: var(--text-faint);
+  font-size: 0.75rem;
+  font-family: var(--font-mono);
+}
+
+.gcp-instruction {
+  margin: 0;
+  color: var(--text-main);
+  font-size: 0.9rem;
+}
+
+.gcp-values {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px 14px;
+}
+
+.gcp-values > div {
+  min-width: 0;
+}
+
+.gcp-values dt {
+  color: var(--text-faint);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.gcp-values dd {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.gcp-values .gcp-equation-row {
+  grid-column: 1 / -1;
+}
+
+.gcp-values dd.has-equation {
+  color: var(--accent-orange);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.gcp-message {
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 0.84rem;
+  border: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.gcp-message-error {
+  background: var(--danger-bg);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.gcp-message-success {
+  background: var(--success-bg);
+  border-color: var(--success-border);
+  color: var(--success);
+}
+
+.gcp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gcp-actions .gcp-confirm:not(:disabled) {
+  border-color: var(--accent-orange-border);
+  color: var(--accent-orange);
+}
+
+.gcp-session {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gcp-session-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.gcp-session-count {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+}
+
+.gcp-session-empty {
+  color: var(--text-faint);
+  font-size: 0.84rem;
+}
+
+.gcp-session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gcp-session-item {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+
+.gcp-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.gcp-session-label {
+  color: var(--text-main);
+  font-weight: 600;
+  font-size: 0.84rem;
+}
+
+.gcp-session-eq {
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.gcp-session-points {
+  grid-column: 2 / 4;
+  grid-row: 2;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.gcp-plot {
+  grid-column: 4;
+  grid-row: 1 / 3;
+}
+
+.gcp-plot-note {
+  grid-column: 2 / -1;
+  color: var(--text-faint);
+  font-size: 0.75rem;
+}
+
+/* GB3-A: hand aiming status line in the construction panel */
+.gcp-aim {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  font-size: 0.82rem;
+}
+
+.gcp-aim-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  flex-shrink: 0;
+}
+
+.gcp-aim-label {
+  color: var(--text-faint);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+.gcp-aim-text {
+  color: var(--text-muted);
+}
+
+.gcp-aim-tracking .gcp-aim-dot {
+  background: var(--accent-cyan);
+}
+
+.gcp-aim-locked .gcp-aim-dot {
+  background: var(--accent-orange);
+}
+
+.gcp-aim-unstable .gcp-aim-dot {
+  background: var(--text-muted);
+  opacity: 0.6;
+}
+
+.gcp-aim-locked .gcp-aim-text {
+  color: var(--accent-orange);
+}
+
+/* GB3-B: gesture command chips with hold progress */
+.gcp-gestures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gcp-gesture-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.gcp-gesture-chip.is-ready {
+  border-color: rgba(56, 189, 248, 0.4);
+  color: var(--accent-cyan);
+}
+
+.gcp-hold-bar {
+  position: relative;
+  width: 34px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  overflow: hidden;
+}
+
+.gcp-hold-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--accent-orange);
+  transition: width 90ms linear;
+}
+
+/* GB4-B: slope animation panel */
+.slope-animation-panel {
+  background: var(--bg-card);
+  border: 1px solid var(--accent-orange-border);
+  border-radius: 14px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.slope-animation-panel:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.sap-status {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-light);
+  color: var(--text-muted);
+}
+
+.sap-status-running {
+  color: var(--success);
+  border-color: var(--success-border);
+  background: var(--success-bg);
+}
+
+.sap-status-paused {
+  color: var(--accent-orange);
+  border-color: var(--accent-orange-border);
+  background: var(--accent-orange-subtle);
+}
+
+.sap-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sap-save-actions {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 10px;
+}
+
+.sap-danger:not(:disabled) {
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.sap-keys {
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 0.74rem;
+}
+
+.sap-flick-meter {
+  position: relative;
+  width: 6px;
+  height: 16px;
+  border-radius: 3px;
+  background: var(--border-strong);
+  overflow: hidden;
+}
+
+.sap-flick-meter > span {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--success);
+}
+
+.sap-flick-meter > span.is-down {
+  top: 0;
+  bottom: auto;
+  background: var(--danger);
+}
+
+.gcp-animate {
+  grid-column: 4;
+}
+
+.gcp-session-item .gcp-plot {
+  grid-row: 1;
+}
+
+.gcp-session-item .gcp-animate {
+  grid-row: 2;
+}
+
+/* GB4-C: brief highlight when a slope command is accepted */
+.sap-pulse {
+  animation: sap-pulse 600ms ease-out;
+}
+
+@keyframes sap-pulse {
+  0% {
+    background: var(--accent-orange-subtle);
+    box-shadow: 0 0 0 4px var(--accent-orange-subtle);
+  }
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sap-pulse {
+    animation: none;
+  }
+}
+
+/* GB4-C (live): hand-control status of the slope animation */
+.sap-hand {
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.sap-hand-grabbed {
+  border-color: #ff8a32;
+  background: rgba(255, 138, 50, 0.14);
+  color: #ffd2ad;
+  font-weight: 600;
+}
+.sap-hand-holding {
+  border-color: rgba(158, 163, 172, 0.6);
+}
+.sap-hand-lost {
+  border-color: rgba(248, 113, 113, 0.7);
+  color: #fecaca;
+}
+.sap-hand-released {
+  border-color: rgba(56, 189, 248, 0.6);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sap-hand {
+    transition: none;
+  }
+}
