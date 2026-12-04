@@ -3,6 +3,12 @@ import { useHandTracking } from '../hooks/useHandTracking';
 import { predictSymbol } from '../services/symbolRecognizer';
 import { saveDatasetSample, syncDatasetCorpus } from '../services/api';
 import ExpressionWorkspace from './ExpressionWorkspace';
+import GestureStudioPreview from './GestureStudioPreview';
+import MathGraph from './MathGraph';
+import {
+  createInitialGestureMonitorState,
+  applyGestureEventsToMonitor,
+} from '../services/gestureObserver';
 import symbolModelV1 from '../assets/symbol_model_v1.json';
 import symbolModelV2 from '../assets/symbol_model_v2.json';
 import defaultCorpusSeed from '../assets/real_val_seed.json';
@@ -20,7 +26,10 @@ const SESSIONS = [
  * real-time MediaPipe hand tracking, pinch gesture detection, and persistent
  * air-writing canvas drawing.
  */
-export default function CameraPreview() {
+export default function CameraPreview({ activeView = 'workspace', defaultLabTab = 'models' }) {
+  // F4-A: Active Lab Workbench Tab ('models' | 'dataset' | 'diagnostics' | 'inspector')
+  const [activeLabTab, setActiveLabTab] = useState(defaultLabTab);
+
   // Camera state: 'idle' | 'starting' | 'active' | 'error'
   const [cameraState, setCameraState] = useState('idle');
   const [errorMessage, setErrorMessage] = useState('');
@@ -28,22 +37,22 @@ export default function CameraPreview() {
   const [deviceLabel, setDeviceLabel] = useState('');
   const [videoResolution, setVideoResolution] = useState(null);
   const [showSkeleton, setShowSkeleton] = useState(true);
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
 
   // Milestone 4: Normalized Stroke Inspector State
-  const [showInspector, setShowInspector] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
-  const [jsonViewTab, setJsonViewTab] = useState('normalized'); // 'normalized' | 'raw' | 'dataset'
+  const [jsonViewTab, setJsonViewTab] = useState('normalized'); // 'normalized' | 'raw'
   const normalizedCanvasRef = useRef(null);
 
   // Milestone 5: Local Symbol Recognition & Dataset Collection State
   const [corpus, setCorpus] = useState(() => {
     try {
-      const saved = localStorage.getItem('aerosolve_airwriting_corpus');
-      if (saved) return JSON.parse(saved);
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const saved = localStorage.getItem('aerosolve_airwriting_corpus');
+        if (saved) return JSON.parse(saved);
+      }
     } catch (e) {
       console.warn('Failed to load airwriting corpus from localStorage:', e);
     }
@@ -53,6 +62,14 @@ export default function CameraPreview() {
   const [corpusEvaluation, setCorpusEvaluation] = useState(null);
   const [currentSession, setCurrentSession] = useState('session_1');
   const fileInputRef = useRef(null);
+
+  const [gestureMonitorState, setGestureMonitorState] = useState(() =>
+    createInitialGestureMonitorState()
+  );
+
+  const handleGestureEvents = useCallback((events) => {
+    setGestureMonitorState((prev) => applyGestureEventsToMonitor(prev, events));
+  }, []);
 
   // Milestone 3 & 4: Hand Tracking, Air-Writing, and Stroke Processing Hook
   const {
@@ -72,16 +89,27 @@ export default function CameraPreview() {
     setCaptureMode,
     rejectionCounters,
     resetDiagnosticCounters,
+    gestureState,
+    resetGestureRecognition,
   } = useHandTracking({
     videoRef,
     cameraActive: cameraState === 'active',
     showSkeleton,
-    showDiagnostics,
+    showDiagnostics: activeView === 'lab' && activeLabTab === 'diagnostics',
+    enableGestureRecognition: activeView === 'studio',
+    pauseAirWriting: activeView === 'studio',
+    onGestureEvents: handleGestureEvents,
   });
+
+  const handleResetGestureMonitor = useCallback(() => {
+    resetGestureRecognition();
+    setGestureMonitorState(createInitialGestureMonitorState());
+  }, [resetGestureRecognition]);
 
   // Milestone 4: Render normalized unit-box strokes on inspector canvas
   useEffect(() => {
-    if (!showInspector || !normalizedCanvasRef.current) return;
+    const isInspectorVisible = activeView === 'lab' && activeLabTab === 'inspector';
+    if (!isInspectorVisible || !normalizedCanvasRef.current) return;
     const canvas = normalizedCanvasRef.current;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -178,12 +206,15 @@ export default function CameraPreview() {
       }
       ctx.restore();
     });
-  }, [showInspector, processedData]);
+  }, [activeView, activeLabTab, processedData]);
 
   // Phase 6: Reversible Model Selection State (V1 Production Baseline vs V2 Candidate Retrained)
   const [selectedModelVersion, setSelectedModelVersion] = useState(() => {
     try {
-      return localStorage.getItem('aerosolve_selected_model') || 'v1';
+      if (typeof window !== 'undefined' && window.localStorage) {
+        return localStorage.getItem('aerosolve_selected_model') || 'v1';
+      }
+      return 'v1';
     } catch {
       return 'v1';
     }
@@ -196,7 +227,9 @@ export default function CameraPreview() {
   const handleModelVersionChange = useCallback((ver) => {
     setSelectedModelVersion(ver);
     try {
-      localStorage.setItem('aerosolve_selected_model', ver);
+      if (typeof window !== 'undefined' && window.localStorage) {
+        localStorage.setItem('aerosolve_selected_model', ver);
+      }
     } catch (e) {
       console.warn('Failed to save selected model version:', e);
     }
@@ -205,8 +238,10 @@ export default function CameraPreview() {
   // Phase 6: Human Validation Trial Recorder State (Strictly Segregated from Training Corpus)
   const [validationLog, setValidationLog] = useState(() => {
     try {
-      const saved = localStorage.getItem('aerosolve_phase6_validation_log');
-      if (saved) return JSON.parse(saved);
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const saved = localStorage.getItem('aerosolve_phase6_validation_log');
+        if (saved) return JSON.parse(saved);
+      }
     } catch (e) {
       console.warn('Failed to load validation log:', e);
     }
@@ -463,9 +498,10 @@ export default function CameraPreview() {
     clearWriting();
   }, [processedData, corpus.length, currentSession, clearWriting]);
 
-  // Milestone 5: Keyboard shortcut (0-9) to quickly tag & save drawn stroke
+  // Milestone 5: Keyboard shortcut (0-9) to quickly tag & save drawn stroke (active in Lab view)
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if (activeView !== 'lab') return;
       if (['INPUT', 'TEXTAREA'].includes(e.target?.tagName)) return;
       if (['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(e.key)) {
         if (processedData && processedData.strokes && processedData.strokes.length > 0) {
@@ -476,7 +512,7 @@ export default function CameraPreview() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [processedData, handleSaveSample]);
+  }, [activeView, processedData, handleSaveSample]);
 
   // Milestone 5: Export full corpus as formatted JSON file
   const handleExportCorpus = useCallback(() => {
@@ -864,42 +900,24 @@ export default function CameraPreview() {
 
   return (
     <section className="camera-section" aria-label="Webcam Preview and Air-Writing Controls">
-      <div className="camera-viewport-card">
-        {/* Top Status & Controls Toolbar */}
-        <div className="camera-toolbar">
-          <div className="camera-info-group">
-            <span className="camera-title">Live Air-Writing Workspace</span>
-            {cameraState === 'active' && deviceLabel && (
-              <span className="device-tag" title={deviceLabel}>
-                {deviceLabel}
+      <div className={`camera-viewport-card ${activeView === 'lab' ? 'lab-workbench-grid' : 'workspace-two-col'}`}>
+        <div className="camera-studio-column">
+          {/* Top Status & Controls Toolbar */}
+          <div className="camera-toolbar">
+            <div className="camera-info-group">
+              <span className="camera-title">
+                {activeView === 'workspace'
+                  ? 'Camera Studio'
+                  : activeView === 'studio'
+                  ? 'Gesture Camera'
+                  : 'Live Camera Dock'}
               </span>
-            )}
-          </div>
-
-          {/* Active Data Collection Session Selector */}
-          <div className="workspace-session-selector" role="group" aria-label="Active Data Collection Session">
-            <span className="session-selector-title">Collection Target:</span>
-            <div className="session-pill-buttons">
-              {SESSIONS.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={`btn-session-chip ${currentSession === s.id ? 'active' : ''}`}
-                  onClick={() => setCurrentSession(s.id)}
-                  title={`Switch active air-writing data collection target to ${s.description}`}
-                  id={`btn-session-header-${s.id}`}
-                >
-                  <span className={`session-indicator-dot ${currentSession === s.id ? 'active-dot' : ''}`}></span>
-                  <span className="session-chip-name">{s.label}</span>
-                  <span className="session-chip-split">{s.split}</span>
-                  {corpusStats.sessionCounts[s.id] > 0 && (
-                    <span className="session-chip-count">{corpusStats.sessionCounts[s.id]}</span>
-                  )}
-                  {currentSession === s.id && <span className="session-chip-check">✓</span>}
-                </button>
-              ))}
+              {cameraState === 'active' && deviceLabel && (
+                <span className="device-tag" title={deviceLabel}>
+                  {deviceLabel}
+                </span>
+              )}
             </div>
-          </div>
 
           <div className="camera-status-badge-container">
             {/* Camera Status Badge */}
@@ -929,6 +947,20 @@ export default function CameraPreview() {
             )}
 
             {/* MediaPipe Model Status Badge */}
+            {activeView === 'studio' && (
+              <span
+                className={`status-badge ${cameraState === 'active' ? 'badge-gesture-active' : 'badge-idle'}`}
+                id="badge-gesture-enabled"
+                title="Gesture Recognition Observer status"
+              >
+                <span
+                  className={`status-indicator-dot ${
+                    cameraState === 'active' ? 'dot-live-pulse' : 'dot-idle'
+                  }`}
+                ></span>
+                {cameraState === 'active' ? 'Gestures Enabled' : 'Gestures Standby'}
+              </span>
+            )}
             {modelState === 'loading' && (
               <span className="status-badge badge-starting" title="Loading MediaPipe Hand Landmarker model">
                 <span className="mini-spinner" aria-hidden="true"></span>
@@ -1137,29 +1169,31 @@ export default function CameraPreview() {
               </button>
 
               {/* Milestone 3: Clear Writing Button */}
-              <button
-                onClick={clearWriting}
-                disabled={strokeCount === 0}
-                className="btn btn-clear-writing"
-                id="btn-clear-writing"
-                title="Clear all air-writing strokes from the canvas"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="16"
-                  height="16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+              {activeView !== 'studio' && (
+                <button
+                  onClick={clearWriting}
+                  disabled={strokeCount === 0}
+                  className="btn btn-clear-writing"
+                  id="btn-clear-writing"
+                  title="Clear all air-writing strokes from the canvas"
                 >
-                  <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                  <line x1="10" y1="11" x2="10" y2="17" />
-                  <line x1="14" y1="11" x2="14" y2="17" />
-                </svg>
-                Clear Writing {strokeCount > 0 ? `(${strokeCount})` : ''}
-              </button>
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="16"
+                    height="16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                    <line x1="10" y1="11" x2="10" y2="17" />
+                    <line x1="14" y1="11" x2="14" y2="17" />
+                  </svg>
+                  Clear Writing {strokeCount > 0 ? `(${strokeCount})` : ''}
+                </button>
+              )}
             </div>
 
             {/* View & Telemetry Toggles */}
@@ -1184,114 +1218,66 @@ export default function CameraPreview() {
                 </svg>
                 {showSkeleton ? 'Hide Skeleton' : 'Show Skeleton'}
               </button>
-
-              <button
-                onClick={() => setShowDiagnostics((prev) => !prev)}
-                disabled={cameraState !== 'active'}
-                className={`btn btn-toggle-diag ${showDiagnostics ? 'active' : ''}`}
-                title="Toggle live telemetry & tracking dropout diagnostics HUD"
-                id="btn-toggle-diagnostics"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="16"
-                  height="16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-                </svg>
-                {showDiagnostics ? 'Hide HUD' : 'Diagnostics HUD'}
-              </button>
             </div>
 
-            {/* Diagnostic Capture Mode: Pinch Air-Writing vs Continuous Tracer */}
-            <div className="button-group modes-btn-group">
-              <div className="capture-mode-group" role="group" aria-label="Tracking Capture Mode">
-                <span className="mode-label">Capture:</span>
-                <button
-                  type="button"
-                  className={`btn-mode-pill ${captureMode === 'pinch' ? 'active' : ''}`}
-                  onClick={() => setCaptureMode('pinch')}
-                  title="Pinch air-writing: Pinch index finger and thumb to write"
-                  id="btn-capture-pinch"
-                >
-                  Pinch Air-Writing
-                </button>
-                <button
-                  type="button"
-                  className={`btn-mode-pill pill-tracer ${captureMode === 'continuous' ? 'active active-tracer' : ''}`}
-                  onClick={() => setCaptureMode('continuous')}
-                  title="Continuous Tracer: Continuously tracks and renders index fingertip without pinch logic"
-                  id="btn-capture-tracer"
-                >
-                  Continuous Tracer
-                </button>
+            {/* Diagnostic Capture Mode: Pinch Air-Writing vs Continuous Tracer (Lab View) */}
+            {activeView === 'lab' && (
+              <div className="button-group modes-btn-group">
+                <div className="capture-mode-group" role="group" aria-label="Tracking Capture Mode">
+                  <span className="mode-label">Capture:</span>
+                  <button
+                    type="button"
+                    className={`btn-mode-pill ${captureMode === 'pinch' ? 'active' : ''}`}
+                    onClick={() => setCaptureMode('pinch')}
+                    title="Pinch air-writing: Pinch index finger and thumb to write"
+                    id="btn-capture-pinch"
+                  >
+                    Pinch Air-Writing
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-mode-pill pill-tracer ${captureMode === 'continuous' ? 'active active-tracer' : ''}`}
+                    onClick={() => setCaptureMode('continuous')}
+                    title="Continuous Tracer: Continuously tracks and renders index fingertip without pinch logic"
+                    id="btn-capture-tracer"
+                  >
+                    Continuous Tracer
+                  </button>
+                </div>
+
+                {/* Milestone 4: Render Mode Selector (Raw / Processed / Compare) */}
+                <div className="render-mode-group" role="group" aria-label="Stroke Render Mode">
+                  <span className="mode-label">Mode:</span>
+                  <button
+                    type="button"
+                    className={`btn-mode-pill ${renderMode === 'raw' ? 'active' : ''}`}
+                    onClick={() => setRenderMode('raw')}
+                    title="Display raw unmodified air-writing strokes"
+                    id="btn-mode-raw"
+                  >
+                    Raw
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-mode-pill ${renderMode === 'processed' ? 'active' : ''}`}
+                    onClick={() => setRenderMode('processed')}
+                    title="Display smoothed and resampled ink strokes"
+                    id="btn-mode-processed"
+                  >
+                    Processed
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-mode-pill ${renderMode === 'comparison' ? 'active' : ''}`}
+                    onClick={() => setRenderMode('comparison')}
+                    title="Compare raw (faint dashed) vs processed (solid cyan with nodes)"
+                    id="btn-mode-compare"
+                  >
+                    Compare
+                  </button>
+                </div>
               </div>
-
-              {/* Milestone 4: Render Mode Selector (Raw / Processed / Compare) */}
-              <div className="render-mode-group" role="group" aria-label="Stroke Render Mode">
-                <span className="mode-label">Mode:</span>
-                <button
-                  type="button"
-                  className={`btn-mode-pill ${renderMode === 'raw' ? 'active' : ''}`}
-                  onClick={() => setRenderMode('raw')}
-                  title="Display raw unmodified air-writing strokes"
-                  id="btn-mode-raw"
-                >
-                  Raw
-                </button>
-                <button
-                  type="button"
-                  className={`btn-mode-pill ${renderMode === 'processed' ? 'active' : ''}`}
-                  onClick={() => setRenderMode('processed')}
-                  title="Display smoothed and resampled ink strokes"
-                  id="btn-mode-processed"
-                >
-                  Processed
-                </button>
-                <button
-                  type="button"
-                  className={`btn-mode-pill ${renderMode === 'comparison' ? 'active' : ''}`}
-                  onClick={() => setRenderMode('comparison')}
-                  title="Compare raw (faint dashed) vs processed (solid cyan with nodes)"
-                  id="btn-mode-compare"
-                >
-                  Compare
-                </button>
-              </div>
-            </div>
-
-            {/* Milestone 4/5: Toggle Stroke Normalization Inspector & Dataset Collector */}
-            <div className="button-group inspector-btn-group">
-              <button
-                onClick={() => setShowInspector((prev) => !prev)}
-                className={`btn btn-toggle-inspector ${showInspector ? 'active' : ''}`}
-                title="Inspect M4 normalized stroke geometry and M5 dataset collection"
-                id="btn-inspect-strokes"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  width="16"
-                  height="16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                  <line x1="9" y1="3" x2="9" y2="21" />
-                  <line x1="15" y1="3" x2="15" y2="21" />
-                  <line x1="3" y1="9" x2="21" y2="9" />
-                  <line x1="3" y1="15" x2="21" y2="15" />
-                </svg>
-                Inspect M4 / Dataset ({corpusStats.total})
-              </button>
-            </div>
+            )}
           </div>
 
           <div className="action-hint">
@@ -1300,73 +1286,45 @@ export default function CameraPreview() {
                 Retry Model Load
               </button>
             )}
-            {cameraState === 'active' && drawingState === 'drawing' && (
-              <span className="hint-text drawing-hint">
-                Pinch held — drawing stroke with index finger. Release pinch to finish stroke.
-              </span>
-            )}
-            {cameraState === 'active' && drawingState === 'ready' && (
-              <span className="hint-text ready-hint">
-                Pinch your index finger and thumb together to write.
-              </span>
-            )}
-            {cameraState === 'active' && drawingState === 'no_hand' && (
-              <span className="hint-text">
-                Bring your hand into view to activate air-writing.
-              </span>
-            )}
-            {cameraState === 'idle' && (
-              <span className="hint-text">
-                Webcam is offline. Click Start Camera to begin air-writing.
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Phase 6: Active Model Selection Bar */}
-        <div className="model-selection-bar" aria-label="Model Selection Controls">
-          <div className="model-selection-group">
-            <span className="model-selection-label">Recognition Model:</span>
-            <button
-              type="button"
-              className={`btn-model-select ${selectedModelVersion === 'v1' ? 'active-v1' : ''}`}
-              onClick={() => handleModelVersionChange('v1')}
-              title="Select Production Baseline Model (V1 - Old Corpus)"
-              id="btn-model-v1"
-            >
-              <span className="model-badge">V1</span> Production Baseline
-            </button>
-            <button
-              type="button"
-              className={`btn-model-select ${selectedModelVersion === 'v2' ? 'active-v2' : ''}`}
-              onClick={() => handleModelVersionChange('v2')}
-              title="Select Candidate Retrained Model (V2 - Digit 8 Fixed)"
-              id="btn-model-v2"
-            >
-              <span className="model-badge">V2</span> Candidate (Retrained)
-            </button>
-          </div>
-          <div className="model-selection-meta">
-            <span className="model-active-indicator">
-              Active: <strong className={selectedModelVersion === 'v2' ? 'text-v2' : 'text-v1'}>
-                {selectedModelVersion === 'v2' ? 'Model V2 (Candidate)' : 'Model V1 (Production)'}
-              </strong>
-            </span>
-            {validationLog.length > 0 && (
-              <button
-                type="button"
-                className="btn-toggle-val-summary"
-                onClick={() => setShowValidationSummary((prev) => !prev)}
-                title="Toggle Phase 6 Human Validation Summary"
-              >
-                Validation Trials: {validationLog.length} {showValidationSummary ? '▲' : '▼'}
-              </button>
+            {activeView === 'studio' ? (
+              cameraState === 'active' ? (
+                <span className="hint-text ready-hint">
+                  Gesture recognition active — show Pinch, Open Palm, Two Fingers, Thumbs Up, or Fist.
+                </span>
+              ) : cameraState === 'idle' ? (
+                <span className="hint-text">
+                  Webcam is offline. Click Start Camera to test live hand gestures.
+                </span>
+              ) : null
+            ) : (
+              <>
+                {cameraState === 'active' && drawingState === 'drawing' && (
+                  <span className="hint-text drawing-hint">
+                    Pinch held — drawing stroke with index finger. Release pinch to finish stroke.
+                  </span>
+                )}
+                {cameraState === 'active' && drawingState === 'ready' && (
+                  <span className="hint-text ready-hint">
+                    Pinch your index finger and thumb together to write.
+                  </span>
+                )}
+                {cameraState === 'active' && drawingState === 'no_hand' && (
+                  <span className="hint-text">
+                    Bring your hand into view to activate air-writing.
+                  </span>
+                )}
+                {cameraState === 'idle' && (
+                  <span className="hint-text">
+                    Webcam is offline. Click Start Camera to begin air-writing.
+                  </span>
+                )}
+              </>
             )}
           </div>
         </div>
 
         {/* Milestone 5: Local Symbol Recognition Card */}
-        {strokeCount > 0 && (isStrokePending || recognitionResult) && (
+        {activeView !== 'studio' && strokeCount > 0 && (isStrokePending || recognitionResult) && (
           <div className="recognition-card" aria-label="Milestone 5 Local Symbol Recognition Card">
             <div className="recognition-main">
               {isStrokePending ? (
@@ -1443,8 +1401,8 @@ export default function CameraPreview() {
                       ))}
                     </div>
 
-                    {/* Phase 6: Side-by-Side Model Comparison (Same Gesture) */}
-                    {recognitionResult?.comparison && (
+                    {/* Phase 6: Side-by-Side Model Comparison (Lab View) */}
+                    {activeView === 'lab' && recognitionResult?.comparison && (
                       <div className="recognition-comparison-bar">
                         <span className="comparison-title">Side-by-Side Comparison (Same Gesture):</span>
                         <div className="comparison-pills">
@@ -1482,8 +1440,8 @@ export default function CameraPreview() {
               )}
             </div>
 
-            {/* Milestone 6.4 (Phases A & C): Expression & Practice Answer Append Bar */}
-            {recognitionResult && recognitionResult.status !== 'REJECTED' && recognitionResult.topPrediction && (
+            {/* Milestone 6.4 (Phases A & C): Expression & Practice Answer Append Bar (Workspace View) */}
+            {activeView === 'workspace' && recognitionResult && recognitionResult.status !== 'REJECTED' && recognitionResult.topPrediction && (
               <div className="recognition-expression-commit-bar">
                 {workspaceMode === 'solver' ? (
                   <button
@@ -1529,105 +1487,200 @@ export default function CameraPreview() {
               </div>
             )}
 
-            {/* Phase 6: Human Validation Trial Logger */}
-            <div className="validation-logger-bar">
-              <div className="val-logger-header">
-                <span className="val-logger-title">
-                  🎯 Phase 6 Manual Human Validation (Record Trial):
-                </span>
-                <span className="val-logger-hint">
-                  Click intended digit to record accuracy for both V1 &amp; V2 (safe, non-destructive)
-                </span>
-              </div>
-              <div className="val-digit-buttons">
-                {['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => {
-                  const isPredicted = recognitionResult?.topPrediction === d;
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      className={`btn-val-digit ${isPredicted ? 'btn-val-predicted' : ''}`}
-                      onClick={() => handleRecordValidationTrial(d)}
-                      title={`Log human validation trial for intended digit "${d}"`}
-                    >
-                      {d} {isPredicted ? '✓' : ''}
-                    </button>
-                  );
-                })}
-              </div>
-              {validationToast && <span className="val-toast">{validationToast}</span>}
-            </div>
-
-            {/* Quick Tagging Bar */}
-            <div className="recognition-tag-bar">
-              <div className="tag-bar-header">
-                <span className="tag-bar-title">Tag & Save Sample (Dataset):</span>
-                <div className="tag-bar-session-selector">
-                  <span className="tag-session-label">Saving to:</span>
-                  <div className="tag-session-pills">
-                    {SESSIONS.map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        className={`btn-tag-session-pill ${currentSession === s.id ? 'active' : ''}`}
-                        onClick={() => setCurrentSession(s.id)}
-                        title={`Save sample into ${s.description}`}
-                        id={`btn-tag-session-${s.id}`}
-                      >
-                        {s.label} ({s.split}) {currentSession === s.id ? '✓' : ''}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="tag-digit-buttons">
-                {['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    className="btn-tag-digit"
-                    onClick={() => handleSaveSample(d)}
-                    title={`Tag current drawing as "${d}" and add to ${currentSession.replace('_', ' ').toUpperCase()}`}
-                  >
-                    {d}
-                  </button>
-                ))}
-              </div>
-              {corpusNotice && <span className="corpus-toast">{corpusNotice}</span>}
-            </div>
           </div>
         )}
 
-        {/* Milestone 6.4 & 7.1: Mathematical Workspace */}
-        <ExpressionWorkspace
-          tokens={expressionTokens}
-          onAppendToken={handleAppendToken}
-          onRemoveToken={handleRemoveToken}
-          onBackspace={handleBackspaceToken}
-          onClearAll={handleClearExpression}
-          mode={workspaceMode}
-          onModeChange={setWorkspaceMode}
-          practiceSubMode={practiceSubMode}
-          onPracticeSubModeChange={setPracticeSubMode}
-          stepTokens={stepTokens}
-          onAppendStepToken={handleAppendStepToken}
-          onRemoveStepToken={handleRemoveStepToken}
-          onBackspaceStep={handleBackspaceStep}
-          onClearStep={handleClearStep}
-          onSetStepTokens={setStepTokens}
-          answerDigits={answerDigits}
-          answerSign={answerSign}
-          onAppendAnswerDigit={handleAppendAnswerDigit}
-          onBackspaceAnswer={handleBackspaceAnswer}
-          onClearAnswer={handleClearAnswer}
-          onToggleSign={handleToggleAnswerSign}
-          onAddDecimal={handleAddAnswerDecimal}
-        />
+        </div>
 
-        {/* Phase 6: Human Validation Summary Panel */}
-        {showValidationSummary && validationStats && (
-          <div className="validation-summary-card" aria-label="Phase 6 Human Validation Summary">
+        {/* Milestone 6.4 & 7.1: Mathematical Workspace (Kept mounted to ensure 100% state persistence) */}
+        <div
+          className="workspace-math-container"
+          id="workspace-math-container"
+          style={{ display: activeView === 'workspace' ? 'block' : 'none' }}
+        >
+          <ExpressionWorkspace
+            tokens={expressionTokens}
+            onAppendToken={handleAppendToken}
+            onRemoveToken={handleRemoveToken}
+            onBackspace={handleBackspaceToken}
+            onClearAll={handleClearExpression}
+            mode={workspaceMode}
+            onModeChange={setWorkspaceMode}
+            practiceSubMode={practiceSubMode}
+            onPracticeSubModeChange={setPracticeSubMode}
+            stepTokens={stepTokens}
+            onAppendStepToken={handleAppendStepToken}
+            onRemoveStepToken={handleRemoveStepToken}
+            onBackspaceStep={handleBackspaceStep}
+            onClearStep={handleClearStep}
+            onSetStepTokens={setStepTokens}
+            answerDigits={answerDigits}
+            answerSign={answerSign}
+            onAppendAnswerDigit={handleAppendAnswerDigit}
+            onBackspaceAnswer={handleBackspaceAnswer}
+            onClearAnswer={handleClearAnswer}
+            onToggleSign={handleToggleAnswerSign}
+            onAddDecimal={handleAddAnswerDecimal}
+          />
+        </div>
+
+        {/* G1-D: Gesture Studio Monitor (Mounted only in Studio view) */}
+        {activeView === 'studio' && (
+          <div className="studio-monitor-container" id="studio-monitor-container">
+            {/* G2-D: Function graph (mouse/keyboard pan & zoom; gesture control is out of G2 scope) */}
+            <MathGraph />
+            <GestureStudioPreview
+              cameraState={cameraState}
+              gestureState={gestureState}
+              monitorState={gestureMonitorState}
+              onResetMonitor={handleResetGestureMonitor}
+            />
+          </div>
+        )}
+
+        {/* F4-A: Right-Side Tabbed Technical Workbench (Lab View) */}
+        {activeView === 'lab' && (
+          <div className="lab-workbench-column" id="lab-workbench-column">
+            {/* Compact Lab Overview Strip */}
+            <div className="lab-overview-strip" id="lab-overview-strip" aria-label="Lab Overview Summary">
+              <div className="lab-overview-item">
+                <span className="overview-label">Active Model:</span>
+                <span className={`overview-val ${selectedModelVersion === 'v2' ? 'text-v2' : 'text-v1'}`}>
+                  {selectedModelVersion === 'v2' ? 'V2 (Candidate)' : 'V1 (Production)'}
+                </span>
+              </div>
+              <div className="lab-overview-divider">•</div>
+              <div className="lab-overview-item">
+                <span className="overview-label">Corpus:</span>
+                <span className="overview-val">{corpusStats.total} samples</span>
+              </div>
+              <div className="lab-overview-divider">•</div>
+              <div className="lab-overview-item">
+                <span className="overview-label">Trials:</span>
+                <span className="overview-val">{validationLog.length} logged</span>
+              </div>
+            </div>
+
+            {/* 4-Tab Lab Navigation Bar */}
+            <div className="lab-tabs-bar" role="tablist" aria-label="Air-Writing Lab Sections">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLabTab === 'models'}
+                className={`lab-tab-btn ${activeLabTab === 'models' ? 'lab-tab-active' : ''}`}
+                onClick={() => setActiveLabTab('models')}
+                id="lab-tab-models"
+              >
+                Models &amp; Eval
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLabTab === 'dataset'}
+                className={`lab-tab-btn ${activeLabTab === 'dataset' ? 'lab-tab-active' : ''}`}
+                onClick={() => setActiveLabTab('dataset')}
+                id="lab-tab-dataset"
+              >
+                Dataset Studio
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLabTab === 'diagnostics'}
+                className={`lab-tab-btn ${activeLabTab === 'diagnostics' ? 'lab-tab-active' : ''}`}
+                onClick={() => setActiveLabTab('diagnostics')}
+                id="lab-tab-diagnostics"
+              >
+                Tracking HUD
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeLabTab === 'inspector'}
+                className={`lab-tab-btn ${activeLabTab === 'inspector' ? 'lab-tab-active' : ''}`}
+                onClick={() => setActiveLabTab('inspector')}
+                id="lab-tab-inspector"
+              >
+                Stroke Inspector
+              </button>
+            </div>
+
+            {/* TAB 1: Models & Evaluation */}
+            {activeLabTab === 'models' && (
+              <div className="lab-tab-panel" role="tabpanel" aria-labelledby="lab-tab-models" id="lab-panel-models">
+                <div className="model-selection-bar" aria-label="Model Selection Controls">
+                  <div className="model-selection-group">
+                    <span className="model-selection-label">Recognition Model:</span>
+                    <button
+                      type="button"
+                      className={`btn-model-select ${selectedModelVersion === 'v1' ? 'active-v1' : ''}`}
+                      onClick={() => handleModelVersionChange('v1')}
+                      title="Select Production Baseline Model (V1 - Old Corpus)"
+                      id="btn-model-v1"
+                    >
+                      <span className="model-badge">V1</span> Production Baseline
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-model-select ${selectedModelVersion === 'v2' ? 'active-v2' : ''}`}
+                      onClick={() => handleModelVersionChange('v2')}
+                      title="Select Candidate Retrained Model (V2 - Digit 8 Fixed)"
+                      id="btn-model-v2"
+                    >
+                      <span className="model-badge">V2</span> Candidate (Retrained)
+                    </button>
+                  </div>
+                  <div className="model-selection-meta">
+                    <span className="model-active-indicator">
+                      Active: <strong className={selectedModelVersion === 'v2' ? 'text-v2' : 'text-v1'}>
+                        {selectedModelVersion === 'v2' ? 'Model V2 (Candidate)' : 'Model V1 (Production)'}
+                      </strong>
+                    </span>
+                    {validationLog.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn-toggle-val-summary"
+                        onClick={() => setShowValidationSummary((prev) => !prev)}
+                        title="Toggle Phase 6 Human Validation Summary"
+                      >
+                        Validation Trials: {validationLog.length} {showValidationSummary ? '▲' : '▼'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Human Validation Trial Logger */}
+                <div className="validation-logger-bar">
+                  <div className="val-logger-header">
+                    <span className="val-logger-title">
+                      🎯 Phase 6 Manual Human Validation (Record Trial):
+                    </span>
+                    <span className="val-logger-hint">
+                      Draw a digit on the left dock, then click the intended digit to log V1 vs V2 accuracy
+                    </span>
+                  </div>
+                  <div className="val-digit-buttons">
+                    {['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => {
+                      const isPredicted = recognitionResult?.topPrediction === d;
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          className={`btn-val-digit ${isPredicted ? 'btn-val-predicted' : ''}`}
+                          onClick={() => handleRecordValidationTrial(d)}
+                          title={`Log human validation trial for intended digit "${d}"`}
+                        >
+                          {d} {isPredicted ? '✓' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {validationToast && <span className="val-toast">{validationToast}</span>}
+                </div>
+
+                {/* Phase 6: Human Validation Summary Panel */}
+                {showValidationSummary && validationStats && (
+                  <div className="validation-summary-card" aria-label="Phase 6 Human Validation Summary">
             <div className="val-summary-header">
               <div className="val-summary-title-group">
                 <h4>Phase 6 Human Validation Results (Comparative)</h4>
@@ -1729,10 +1782,236 @@ export default function CameraPreview() {
               </table>
             </div>
           </div>
-        )}
+                )}
+              </div>
+            )}
 
-        {/* Milestone 3: Fingertip & Air-Writing Telemetry Bar */}
-        {cameraState === 'active' && (
+            {/* TAB 2: Dataset Studio */}
+            {activeLabTab === 'dataset' && (
+              <div className="lab-tab-panel" role="tabpanel" aria-labelledby="lab-tab-dataset" id="lab-panel-dataset">
+                {/* Active Data Collection Session Selector */}
+                <div className="workspace-session-selector" role="group" aria-label="Active Data Collection Session">
+                  <span className="session-selector-title">Collection Target:</span>
+                  <div className="session-pill-buttons">
+                    {SESSIONS.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={`btn-session-chip ${currentSession === s.id ? 'active' : ''}`}
+                        onClick={() => setCurrentSession(s.id)}
+                        title={`Switch active air-writing data collection target to ${s.description}`}
+                        id={`btn-session-header-${s.id}`}
+                      >
+                        <span className={`session-indicator-dot ${currentSession === s.id ? 'active-dot' : ''}`}></span>
+                        <span className="session-chip-name">{s.label}</span>
+                        <span className="session-chip-split">{s.split}</span>
+                        {corpusStats.sessionCounts[s.id] > 0 && (
+                          <span className="session-chip-count">{corpusStats.sessionCounts[s.id]}</span>
+                        )}
+                        {currentSession === s.id && <span className="session-chip-check">✓</span>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Quick Tagging Bar */}
+                <div className="recognition-tag-bar">
+                  <div className="tag-bar-header">
+                    <span className="tag-bar-title">Tag &amp; Save Sample (Keys 0–9):</span>
+                    <div className="tag-bar-session-selector">
+                      <span className="tag-session-label">Saving to:</span>
+                      <div className="tag-session-pills">
+                        {SESSIONS.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            className={`btn-tag-session-pill ${currentSession === s.id ? 'active' : ''}`}
+                            onClick={() => setCurrentSession(s.id)}
+                            title={`Save sample into ${s.description}`}
+                            id={`btn-tag-session-${s.id}`}
+                          >
+                            {s.label} ({s.split}) {currentSession === s.id ? '✓' : ''}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="tag-digit-buttons">
+                    {['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        className="btn-tag-digit"
+                        onClick={() => handleSaveSample(d)}
+                        title={`Tag current drawing as "${d}" and add to ${currentSession.replace('_', ' ').toUpperCase()}`}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
+                  {corpusNotice && <span className="corpus-toast">{corpusNotice}</span>}
+                </div>
+
+                {/* Corpus Summary, Partition Cards & Actions */}
+                <div className="dataset-container">
+                  <div className="dataset-summary-box">
+                    <div className="dataset-summary-header">
+                      <span>Air-Writing Samples Corpus</span>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <span className="inspector-pill pill-cyan" title="Total samples in corpus">Total: {corpusStats.total}</span>
+                        <span className="inspector-pill" style={{ backgroundColor: 'rgba(52, 211, 153, 0.15)', color: '#34d399', border: '1px solid rgba(52, 211, 153, 0.3)' }} title="Genuine webcam samples captured in M4 format">
+                          Genuine: {corpusStats.genuineCount}
+                        </span>
+                        {corpusStats.seedCount > 0 && (
+                          <span className="inspector-pill" style={{ backgroundColor: 'rgba(245, 158, 11, 0.15)', color: '#fbbf24', border: '1px solid rgba(245, 158, 11, 0.3)' }} title="Synthetic seed samples">
+                            Seeds: {corpusStats.seedCount}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="dataset-badge-grid">
+                      {Object.entries(corpusStats.perDigit).map(([digit, count]) => (
+                        <div key={digit} className="digit-counter-pill">
+                          <span className="digit-pill-label">Digit {digit}</span>
+                          <span className="digit-pill-count">{count}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Active Collection Session Partition Card */}
+                  <div className="dataset-session-card">
+                    <div className="dataset-session-header">
+                      <span className="dataset-session-title">Active Collection Session Partition</span>
+                      <span className="dataset-session-sub">Click a session to set where incoming air-writing samples are stored</span>
+                    </div>
+                    <div className="dataset-session-grid">
+                      {SESSIONS.map((s) => {
+                        const isSelected = currentSession === s.id;
+                        const count = corpusStats.sessionCounts[s.id] || 0;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            className={`dataset-session-box ${isSelected ? 'active' : ''}`}
+                            onClick={() => setCurrentSession(s.id)}
+                            title={`Select ${s.description}`}
+                            id={`btn-dataset-session-${s.id}`}
+                          >
+                            <div className="session-box-header">
+                              <span className="session-box-name">{s.label.toUpperCase()}</span>
+                              <span className={`session-split-badge split-${s.split.toLowerCase()}`}>
+                                {s.split} Split
+                              </span>
+                            </div>
+                            <div className="session-box-body">
+                              <div className="session-box-count">
+                                <span className="count-num">{count}</span>
+                                <span className="count-unit">samples</span>
+                              </div>
+                              <span className={`session-status-badge ${isSelected ? 'badge-current' : ''}`}>
+                                {isSelected ? '✓ ACTIVE' : 'Select'}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="dataset-actions-row">
+                    <button
+                      type="button"
+                      className="btn-corpus-action"
+                      style={{ backgroundColor: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', borderColor: 'rgba(56, 189, 248, 0.3)' }}
+                      onClick={handleSyncToBackend}
+                      title="Save all local samples directly to backend storage (backend/data/genuine_collected.json)"
+                    >
+                      ☁️ Sync to Backend
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn-corpus-action"
+                      onClick={handleExportCorpus}
+                      title="Download full corpus as JSON file"
+                    >
+                      📥 Export Corpus JSON
+                    </button>
+
+                    <label className="btn-corpus-action" title="Import JSON corpus file">
+                      📂 Import Corpus File
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".json"
+                        onChange={handleImportCorpus}
+                        style={{ display: 'none' }}
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      className="btn-corpus-action btn-eval"
+                      onClick={handleEvaluateCorpus}
+                      title="Run M5 Model on all samples in corpus and compute accuracy"
+                    >
+                      ▶ Evaluate Corpus on M5 Model
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn-corpus-action btn-danger"
+                      onClick={handleClearCorpus}
+                      title="Clear all saved samples"
+                    >
+                      🗑 Clear Corpus
+                    </button>
+                  </div>
+
+                  {/* Live In-Browser Corpus Evaluation Results */}
+                  {corpusEvaluation && (
+                    <div className="corpus-eval-results">
+                      <div className="eval-summary-header">
+                        <span>Corpus Scorecard ({corpusEvaluation.total} samples):</span>
+                        <span className="eval-stat-chip">
+                          Top-1 Acc: {(corpusEvaluation.top1Accuracy * 100).toFixed(1)}%
+                        </span>
+                        <span className="eval-stat-chip">
+                          Top-3 Acc: {(corpusEvaluation.top3Accuracy * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="eval-grid-breakdown">
+                        {Object.entries(corpusEvaluation.perDigit).map(([d, stat]) => (
+                          <div key={d} className="eval-digit-chip">
+                            <span style={{ color: '#38bdf8', fontWeight: 'bold' }}>{d}</span>
+                            <span>
+                              {stat.correct}/{stat.total}
+                            </span>
+                            <span style={{ color: stat.correct === stat.total ? '#34d399' : '#fbbf24' }}>
+                              {stat.total > 0 ? `${Math.round((stat.correct / stat.total) * 100)}%` : '—'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: Tracking Diagnostics HUD */}
+            {activeLabTab === 'diagnostics' && (
+              <div className="lab-tab-panel" role="tabpanel" aria-labelledby="lab-tab-diagnostics" id="lab-panel-diagnostics">
+                {cameraState !== 'active' ? (
+                  <div className="lab-empty-state" id="lab-diagnostics-offline">
+                    <span className="lab-empty-icon" aria-hidden="true">📡</span>
+                    <h4>Camera Offline</h4>
+                    <p>Start the camera in the left dock to stream live hand-tracking telemetry, FPS, velocity, and frame rejection counters.</p>
+                  </div>
+                ) : (
+                  <>
           <div className="tracking-telemetry-bar">
             <div className="telemetry-item">
               <span className="telemetry-label">Status:</span>
@@ -1812,10 +2091,8 @@ export default function CameraPreview() {
               </span>
             </div>
           </div>
-        )}
 
-        {/* Milestone 3: Real-Time Tracking & Dropout Diagnostics HUD */}
-        {cameraState === 'active' && showDiagnostics && (
+        {/* Milestone 3: Real-Time Tracking & Dropout Diagnostics HUD (Lab View) */}
           <div className="diagnostics-panel" aria-label="Real-time Tracking Diagnostics HUD">
             <div className="diagnostics-header">
               <div className="diagnostics-header-left">
@@ -2039,29 +2316,25 @@ export default function CameraPreview() {
               </div>
             )}
           </div>
-        )}
-
-        {/* Milestone 4 & 5: Normalized Stroke Processing & Dataset Inspector */}
-        {showInspector && (
-          <div className="stroke-inspector-panel" aria-label="M4/M5 Stroke Processing and Recognition Inspector">
-            <div className="inspector-header">
-              <div className="inspector-title-group">
-                <span className="inspector-title">M4/M5 Stroke Processing, Recognition & Dataset Inspector</span>
-                <span className="inspector-pill">Aspect-Ratio Preserved [0, 1]</span>
-                <span className="inspector-pill pill-cyan">Arc-Length Resampled</span>
-                <span className="inspector-pill" style={{ borderColor: 'rgba(52, 211, 153, 0.4)', color: '#34d399' }}>
-                  M5 Local MLP (76 dims)
-                </span>
+                </>
+              )}
               </div>
-              <button
-                onClick={() => setShowInspector(false)}
-                className="btn-close-inspector"
-                title="Close Inspector"
-                id="btn-close-inspector"
-              >
-                ✕
-              </button>
-            </div>
+            )}
+
+            {/* TAB 4: Stroke Inspector */}
+            {activeLabTab === 'inspector' && (
+              <div className="lab-tab-panel" role="tabpanel" aria-labelledby="lab-tab-inspector" id="lab-panel-inspector">
+                <div className="stroke-inspector-panel" aria-label="M4/M5 Stroke Processing and Recognition Inspector">
+                  <div className="inspector-header">
+                    <div className="inspector-title-group">
+                      <span className="inspector-title">M4/M5 Stroke Processing &amp; Geometry Inspector</span>
+                      <span className="inspector-pill">Aspect-Ratio Preserved [0, 1]</span>
+                      <span className="inspector-pill pill-cyan">Arc-Length Resampled</span>
+                      <span className="inspector-pill" style={{ borderColor: 'rgba(52, 211, 153, 0.4)', color: '#34d399' }}>
+                        M5 Local MLP (76 dims)
+                      </span>
+                    </div>
+                  </div>
 
             <div className="inspector-body">
               {/* Left Column: Normalized [0, 1] Coordinate Space Canvas */}
@@ -2360,6 +2633,9 @@ export default function CameraPreview() {
                 </div>
               </div>
             </div>
+          </div>
+              </div>
+            )}
           </div>
         )}
       </div>

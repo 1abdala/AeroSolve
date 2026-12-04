@@ -5,20 +5,20 @@
   min-height: 100vh;
 }
 
-/* Header */
+/* Header (F2 Redesigned Shell) */
 .app-header {
   background-color: var(--bg-secondary);
   border-bottom: 1px solid var(--border-subtle);
   position: sticky;
   top: 0;
   z-index: 50;
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(8px);
 }
 
 .header-container {
-  max-width: 1080px;
+  max-width: 1360px;
   margin: 0 auto;
-  padding: 1rem 1.5rem;
+  padding: 0.6rem 1.25rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -28,66 +28,175 @@
 .brand-group {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
+  gap: 0.75rem;
 }
 
 .brand-logo-icon {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);
+  line-height: 0;
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
 }
 
 .app-title {
-  font-size: 1.35rem;
-  font-weight: 800;
-  letter-spacing: -0.025em;
-  background: linear-gradient(135deg, #ffffff 30%, #93c5fd 100%);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  line-height: 1.2;
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text-main);
+  line-height: 1.15;
 }
 
-.app-subtitle {
-  font-size: 0.78rem;
+.app-tagline {
+  font-size: 0.7rem;
   color: var(--text-muted);
   font-weight: 500;
-}
-
-.milestone-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  background: rgba(139, 92, 246, 0.15);
-  border: 1px solid rgba(139, 92, 246, 0.35);
-  color: #c4b5fd;
-  font-size: 0.75rem;
-  font-weight: 600;
-  padding: 0.35rem 0.75rem;
-  border-radius: 9999px;
   letter-spacing: 0.02em;
 }
 
-.pill-dot {
+/* View Switching Navigation */
+.header-nav {
+  display: flex;
+  align-items: center;
+}
+
+.view-switcher-pill-group {
+  display: inline-flex;
+  align-items: center;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.nav-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.85rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+
+.nav-tab-btn:hover {
+  color: var(--text-main);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+
+.nav-tab-btn.nav-tab-active {
+  background-color: var(--accent-orange-subtle);
+  color: var(--accent-orange);
+  border-color: var(--accent-orange-border);
+  font-weight: 600;
+}
+
+.nav-tab-icon {
+  font-size: 0.9em;
+  line-height: 1;
+}
+
+/* Header Meta / Status Badge */
+.header-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.app-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 500;
+  padding: 0.25rem 0.65rem;
+  border-radius: 6px;
+  letter-spacing: 0.02em;
+}
+
+.status-dot-active {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background-color: #a78bfa;
+  background-color: var(--success);
+}
+
+/* Air-Writing Lab Intro Banner (F2) */
+.lab-intro-banner {
+  background-color: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 1.15rem 1.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.lab-intro-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.lab-title-group {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.85rem;
+}
+
+.lab-icon {
+  font-size: 1.6rem;
+  line-height: 1;
+  padding-top: 0.1rem;
+}
+
+.lab-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-main);
+  letter-spacing: -0.01em;
+  margin-bottom: 0.25rem;
+}
+
+.lab-desc {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+/* Workspace Math Container (preserves mounted React tree) */
+.workspace-math-container {
+  width: 100%;
+  min-width: 0;
 }
 
 /* Main Content */
 .main-content {
   flex: 1;
-  padding: 1.75rem 1.25rem 3rem;
+  padding: 1.15rem 1.25rem 2.25rem;
 }
 
 .content-container {
-  max-width: 1080px;
+  max-width: 1360px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 1.25rem;
 }
 
 /* System Status Card */
@@ -1420,8 +1529,24 @@
 
 @media (max-width: 768px) {
   .header-container {
-    flex-direction: column;
-    align-items: flex-start;
+    flex-wrap: wrap;
+    padding: 0.75rem 1rem;
+    gap: 0.75rem;
+  }
+
+  .header-nav {
+    order: 3;
+    width: 100%;
+  }
+
+  .view-switcher-pill-group {
+    width: 100%;
+    display: flex;
+  }
+
+  .nav-tab-btn {
+    flex: 1;
+    justify-content: center;
   }
 
   .status-header {
@@ -5042,4 +5167,1180 @@
 .btn-step-undo-final:hover {
   background: rgba(255, 255, 255, 0.18);
   color: #ffffff;
+}
+
+/* ============================================================================
+   F3: Main Workspace Redesign — Camera-First Two-Column Desktop Layout
+   ============================================================================ */
+
+/* Outer workspace wrapper removes redundant outer card border/background */
+.camera-viewport-card.workspace-two-col {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+/* Desktop >= 1024px: Camera Studio (~61%) | Math Workspace (~39%) */
+@media (min-width: 1024px) {
+  .camera-viewport-card.workspace-two-col {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(340px, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+
+  .workspace-two-col .camera-studio-column {
+    position: sticky;
+    top: 4.25rem;
+  }
+}
+
+/* Camera Studio Card (Left / Primary Column) */
+.workspace-two-col .camera-studio-column {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  box-shadow: var(--shadow-md);
+}
+
+.workspace-two-col .camera-toolbar {
+  padding: 0.55rem 0.9rem;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.workspace-two-col .camera-title {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.workspace-two-col .camera-actions-bar {
+  padding: 0.55rem 0.9rem;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border-subtle);
+  gap: 0.45rem;
+}
+
+.workspace-two-col .actions-controls-wrapper {
+  gap: 0.45rem;
+}
+
+.workspace-two-col .action-hint {
+  padding-top: 0.15rem;
+  font-size: 0.75rem;
+}
+
+/* Compact Integrated Recognition Status inside Camera Studio */
+.workspace-two-col .recognition-card {
+  background: var(--bg-subtle);
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  margin: 0;
+  padding: 0.65rem 0.9rem;
+  gap: 0.5rem;
+  box-shadow: none;
+}
+
+.workspace-two-col .recognition-main {
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.workspace-two-col .recognition-badge-wrap {
+  gap: 0.15rem;
+}
+
+.workspace-two-col .recognition-label {
+  font-size: 0.65rem;
+}
+
+.workspace-two-col .recognition-digit {
+  width: 42px;
+  height: 42px;
+  font-size: 1.45rem;
+  border-radius: 8px;
+  background: var(--bg-card);
+  border-color: var(--accent-orange-border);
+  color: var(--text-main);
+  box-shadow: none;
+}
+
+.workspace-two-col .recognition-details {
+  gap: 0.3rem;
+}
+
+.workspace-two-col .recognition-confidence-row {
+  gap: 0.45rem;
+}
+
+.workspace-two-col .recognition-candidates-row {
+  gap: 0.3rem;
+}
+
+.workspace-two-col .candidate-pill {
+  font-size: 0.72rem;
+  padding: 0.12rem 0.42rem;
+}
+
+.workspace-two-col .recognition-expression-commit-bar {
+  padding-top: 0.5rem;
+  margin-top: 0.1rem;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.workspace-two-col .commit-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+/* Primary Orange Accent for Commit, Solve & Check Actions */
+.workspace-two-col .btn-append-to-expression,
+.workspace-two-col .btn-append-to-step,
+.workspace-two-col .btn-append-to-answer {
+  background: var(--accent-orange) !important;
+  border: 1px solid var(--accent-orange) !important;
+  color: #181A1D !important;
+  font-weight: 600;
+  padding: 0.42rem 0.85rem;
+  font-size: 0.82rem;
+  border-radius: 7px;
+  box-shadow: none;
+}
+
+.workspace-two-col .btn-append-to-expression:hover,
+.workspace-two-col .btn-append-to-step:hover,
+.workspace-two-col .btn-append-to-answer:hover {
+  background: var(--accent-orange-hover) !important;
+  border-color: var(--accent-orange-hover) !important;
+  box-shadow: var(--shadow-sm);
+  transform: translateY(-1px);
+}
+
+/* Math Workspace Card (Right / Secondary Column) — Compact Dark Gray + Orange */
+.workspace-two-col .expression-workspace-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 0.9rem 1rem;
+  margin: 0;
+  gap: 0.65rem;
+  min-width: 0;
+  box-shadow: var(--shadow-md);
+}
+
+.workspace-two-col .workspace-mode-toolbar {
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.workspace-two-col .workspace-title {
+  font-size: 0.95rem;
+}
+
+.workspace-two-col .workspace-mode-selector {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  padding: 2px;
+}
+
+.workspace-two-col .mode-tab-btn {
+  padding: 0.3rem 0.65rem;
+  font-size: 0.78rem;
+}
+
+.workspace-two-col .mode-tab-btn.active,
+.workspace-two-col #tab-mode-practice.active {
+  background: var(--accent-orange-subtle);
+  color: var(--accent-orange);
+  border: 1px solid var(--accent-orange-border);
+  box-shadow: none;
+}
+
+.workspace-two-col .workspace-header {
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.workspace-two-col .workspace-header-actions {
+  gap: 0.4rem;
+}
+
+.workspace-two-col .btn-workspace-action {
+  padding: 0.28rem 0.6rem;
+  font-size: 0.75rem;
+}
+
+.workspace-two-col .expression-ribbon-container {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+  min-height: 48px;
+  box-shadow: none;
+}
+
+.workspace-two-col .expression-ribbon-container.ribbon-locked {
+  border-color: var(--border-strong);
+  background: var(--bg-subtle);
+}
+
+.workspace-two-col .token-chip {
+  padding: 0.25rem 0.55rem;
+  font-size: 1rem;
+}
+
+.workspace-two-col .operator-strip-row {
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.workspace-two-col .operator-buttons-group {
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.workspace-two-col .btn-operator-chip {
+  background: var(--bg-interactive);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  min-width: 34px;
+  height: 32px;
+  padding: 0 0.55rem;
+  font-size: 0.95rem;
+}
+
+.workspace-two-col .btn-operator-chip:hover:not(:disabled) {
+  background: var(--bg-interactive-hover);
+  border-color: var(--accent-orange-border);
+  color: var(--accent-orange);
+}
+
+.workspace-two-col .workspace-syntax-bar {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-top: 0.25rem;
+}
+
+.workspace-two-col .btn-solve-expression {
+  background: var(--accent-orange);
+  border: 1px solid var(--accent-orange);
+  color: #181A1D;
+  font-weight: 600;
+  padding: 0.42rem 0.9rem;
+  font-size: 0.82rem;
+  box-shadow: none;
+}
+
+.workspace-two-col .btn-solve-expression:hover:not(:disabled) {
+  background: var(--accent-orange-hover);
+  border-color: var(--accent-orange-hover);
+  box-shadow: var(--shadow-sm);
+}
+
+.workspace-two-col .btn-solve-expression:disabled {
+  background: var(--bg-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-faint);
+}
+
+/* Compact Practice & Step-by-Step Internals for Narrower Column */
+.workspace-two-col .practice-workspace-section,
+.workspace-two-col .step-practice-section {
+  gap: 0.65rem;
+}
+
+.workspace-two-col .step-expressions-panel {
+  grid-template-columns: 1fr;
+  gap: 0.5rem;
+}
+
+.workspace-two-col .step-reference-card,
+.workspace-two-col .step-current-working-card,
+.workspace-two-col .step-history-timeline-container,
+.workspace-two-col .step-assembly-card,
+.workspace-two-col .practice-answer-card {
+  padding: 0.65rem 0.85rem;
+  gap: 0.45rem;
+}
+
+.workspace-two-col .step-assembly-header {
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.workspace-two-col .answer-digit-pad,
+.workspace-two-col .step-digit-pad {
+  gap: 0.3rem;
+  flex-wrap: wrap;
+}
+
+.workspace-two-col .btn-answer-digit {
+  min-width: 32px;
+  height: 32px;
+  font-size: 0.88rem;
+  padding: 0 0.45rem;
+}
+
+.workspace-two-col .step-submission-bar {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.workspace-two-col .btn-step-check {
+  background: var(--accent-orange);
+  border-color: var(--accent-orange);
+  color: #181A1D;
+  font-weight: 600;
+  padding: 0.4rem 0.85rem;
+  font-size: 0.82rem;
+}
+
+.workspace-two-col .btn-step-check:hover:not(:disabled) {
+  background: var(--accent-orange-hover);
+  border-color: var(--accent-orange-hover);
+}
+
+.workspace-two-col .solver-result-card {
+  padding: 0.75rem 0.9rem;
+  gap: 0.6rem;
+}
+
+/* Compact Start Camera Button in Workspace */
+.workspace-two-col .btn-start {
+  background: var(--accent-orange);
+  border-color: var(--accent-orange);
+  color: #181A1D;
+  font-weight: 600;
+}
+
+.workspace-two-col .btn-start:hover:not(:disabled) {
+  background: var(--accent-orange-hover);
+  border-color: var(--accent-orange-hover);
+}
+
+/* Lab View Single-Column Preservation */
+.camera-viewport-card.lab-single-col .camera-studio-column {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Responsive Padding Adjustments for Mobile/Tablet */
+@media (max-width: 767px) {
+  .workspace-two-col .expression-workspace-card {
+    padding: 0.85rem 0.9rem;
+  }
+
+  .workspace-two-col .camera-toolbar {
+    padding: 0.55rem 0.75rem;
+  }
+
+  .workspace-two-col .camera-actions-bar {
+    padding: 0.55rem 0.75rem;
+  }
+}
+
+/* ============================================================================
+   F4-A: Air-Writing Lab Workbench Shell & Tab Navigation (~50/50 Desktop Split)
+   ============================================================================ */
+
+/* Compact Lab Intro Banner with Collapsible Backend Status */
+.lab-intro-banner.lab-intro-compact {
+  padding: 0.65rem 1rem;
+  gap: 0.75rem;
+}
+
+.lab-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.lab-subtitle-inline {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.btn-lab-backend-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.35rem 0.7rem;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  white-space: nowrap;
+}
+
+.btn-lab-backend-toggle:hover,
+.btn-lab-backend-toggle.active {
+  color: var(--accent-orange);
+  border-color: var(--accent-orange-border);
+  background: var(--accent-orange-subtle);
+}
+
+.lab-backend-drawer {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 0.75rem;
+}
+
+/* Lab Two-Column Grid (~50/50 Desktop Split, Stacks < 1024px) */
+.camera-viewport-card.lab-workbench-grid {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 1.15rem;
+}
+
+@media (min-width: 1024px) {
+  .camera-viewport-card.lab-workbench-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+
+  .lab-workbench-grid .camera-studio-column {
+    position: sticky;
+    top: 4.25rem;
+  }
+}
+
+/* Left Dock in Lab View */
+.lab-workbench-grid .camera-studio-column {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  box-shadow: var(--shadow-md);
+}
+
+.lab-workbench-grid .camera-toolbar {
+  padding: 0.6rem 0.95rem;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.lab-workbench-grid .camera-actions-bar {
+  padding: 0.65rem 0.95rem;
+  background: var(--bg-secondary);
+  border-top: 1px solid var(--border-subtle);
+  gap: 0.55rem;
+}
+
+.lab-workbench-grid .recognition-card {
+  background: var(--bg-subtle);
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  margin: 0;
+  padding: 0.75rem 0.95rem;
+  box-shadow: none;
+}
+
+.lab-workbench-grid .btn-start {
+  background: var(--accent-orange);
+  border-color: var(--accent-orange);
+  color: #181A1D;
+  font-weight: 600;
+}
+
+.lab-workbench-grid .btn-start:hover:not(:disabled) {
+  background: var(--accent-orange-hover);
+  border-color: var(--accent-orange-hover);
+}
+
+/* Right Workbench Column */
+.lab-workbench-column {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  box-shadow: var(--shadow-md);
+}
+
+/* Compact Lab Overview Strip */
+.lab-overview-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  padding: 0.6rem 1rem;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.78rem;
+}
+
+.lab-overview-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.overview-label {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.overview-val {
+  color: var(--text-main);
+  font-weight: 600;
+}
+
+.lab-overview-divider {
+  color: var(--text-faint);
+}
+
+/* 4-Tab Lab Navigation Bar */
+.lab-tabs-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.45rem 0.75rem;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.lab-tab-btn {
+  flex: 1 1 auto;
+  min-width: 105px;
+  padding: 0.42rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--transition-fast);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.lab-tab-btn:hover:not(.lab-tab-active) {
+  color: var(--text-main);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.lab-tab-btn.lab-tab-active {
+  background: var(--accent-orange-subtle);
+  color: var(--accent-orange);
+  border-color: var(--accent-orange-border);
+}
+
+/* Tab Panel Content Container */
+.lab-tab-panel {
+  padding: 0.9rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.lab-tab-panel .model-selection-bar,
+.lab-tab-panel .validation-logger-bar,
+.lab-tab-panel .validation-summary-card,
+.lab-tab-panel .workspace-session-selector,
+.lab-tab-panel .recognition-tag-bar,
+.lab-tab-panel .tracking-telemetry-bar,
+.lab-tab-panel .diagnostics-panel,
+.lab-tab-panel .stroke-inspector-panel {
+  margin: 0;
+  border-radius: 8px;
+}
+
+.lab-tab-panel .val-table-container,
+.lab-tab-panel .json-code-block {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.lab-tab-panel .inspector-body {
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 1280px) {
+  .lab-tab-panel .inspector-body {
+    grid-template-columns: 280px minmax(0, 1fr);
+  }
+}
+
+/* Lab Offline Empty State (Tracking HUD) */
+.lab-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 0.45rem;
+  padding: 2rem 1.25rem;
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+}
+
+.lab-empty-icon {
+  font-size: 1.75rem;
+  line-height: 1;
+}
+
+.lab-empty-state h4 {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.lab-empty-state p {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  max-width: 380px;
+}
+
+
+/* ============================================================================
+   G1-D: Gesture Math Studio Preview & Monitor
+   ============================================================================ */
+
+.studio-monitor-container {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* G2-C/D: Function Graph card (Gesture Math Studio) */
+.math-graph-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-light);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--text-main);
+  min-width: 0;
+}
+
+.math-graph-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.math-graph-zoom-controls {
+  display: flex;
+  gap: 6px;
+}
+
+.math-graph-zoom-controls .btn-workspace-action {
+  min-width: 34px;
+}
+
+.math-graph-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.math-graph-input-label {
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  font-size: 0.95rem;
+}
+
+.math-graph-input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  transition: border-color var(--transition-fast);
+}
+
+.math-graph-input:focus {
+  outline: none;
+  border-color: var(--border-focus);
+}
+
+.math-graph-input.input-invalid {
+  border-color: var(--danger-border);
+}
+
+.math-graph-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.math-graph-preset {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-light);
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+
+.math-graph-preset:hover {
+  background: var(--bg-card-hover);
+  color: var(--text-main);
+}
+
+.math-graph-preset.preset-active {
+  border-color: var(--accent-orange-border);
+  background: var(--accent-orange-subtle);
+  color: var(--accent-orange);
+}
+
+.math-graph-canvas-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  min-height: 220px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border-subtle);
+  background: #202226;
+}
+
+.math-graph-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+  touch-action: none;
+}
+
+.math-graph-canvas:active {
+  cursor: grabbing;
+}
+
+.math-graph-canvas:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+
+.math-graph-overlay-msg {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(37, 39, 43, 0.85);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+
+.math-graph-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+}
+
+.math-graph-status {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.math-graph-status.status-valid {
+  color: var(--accent-orange);
+}
+
+.math-graph-status.status-invalid {
+  color: var(--danger);
+  font-family: var(--font-sans);
+}
+
+.math-graph-readout {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.badge-gesture-active {
+  background: rgba(255, 138, 50, 0.16);
+  color: #FF8A32;
+  border: 1px solid rgba(255, 138, 50, 0.35);
+}
+
+.gesture-monitor-card {
+  background: #34373D;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: #F2F2F2;
+  min-width: 0;
+}
+
+.gesture-monitor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gesture-monitor-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gesture-enabled-badge {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+}
+
+.gesture-enabled-badge.badge-enabled {
+  background: rgba(52, 211, 153, 0.14);
+  color: #34d399;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.gesture-enabled-badge.badge-disabled {
+  background: rgba(158, 163, 172, 0.14);
+  color: #9EA3AC;
+  border: 1px solid rgba(158, 163, 172, 0.25);
+}
+
+.gesture-current-card {
+  background: #25272B;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  transition: border-color 0.2s ease;
+}
+
+.gesture-current-card.status-active {
+  border-color: rgba(255, 138, 50, 0.55);
+}
+
+.gesture-current-card.status-detecting {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.gesture-primary-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gesture-label-block,
+.gesture-state-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gesture-field-caption {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #9EA3AC;
+}
+
+.gesture-current-label {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #F2F2F2;
+}
+
+.gesture-state-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: rgba(158, 163, 172, 0.16);
+  color: #9EA3AC;
+  border: 1px solid rgba(158, 163, 172, 0.25);
+}
+
+.gesture-state-pill.state-active {
+  background: rgba(255, 138, 50, 0.2);
+  color: #FF8A32;
+  border-color: rgba(255, 138, 50, 0.45);
+}
+
+.gesture-state-pill.state-detecting {
+  background: rgba(56, 189, 248, 0.18);
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.4);
+}
+
+.gesture-state-pill.state-released {
+  background: rgba(250, 204, 21, 0.15);
+  color: #facc15;
+  border-color: rgba(250, 204, 21, 0.35);
+}
+
+.gesture-state-pill.state-lost {
+  background: rgba(248, 113, 113, 0.15);
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.gesture-stabilization-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.stabilization-label {
+  color: #9EA3AC;
+}
+
+.stabilization-value {
+  color: #F2F2F2;
+  font-weight: 500;
+}
+
+.gesture-meters-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.gesture-meter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.meter-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.78rem;
+  color: #9EA3AC;
+}
+
+.meter-header strong {
+  color: #F2F2F2;
+}
+
+.meter-track {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.12s ease-out;
+}
+
+.meter-confidence {
+  background: #FF8A32;
+}
+
+.meter-quality {
+  background: #34d399;
+}
+
+.gesture-counters-section,
+.gesture-events-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gesture-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gesture-section-title {
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #9EA3AC;
+}
+
+.gesture-events-count {
+  font-size: 0.78rem;
+  color: #9EA3AC;
+}
+
+.gesture-counters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.gesture-counter-chip {
+  background: #25272B;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gesture-counter-chip.counter-active {
+  border-color: rgba(255, 138, 50, 0.6);
+  background: rgba(255, 138, 50, 0.1);
+}
+
+.counter-gesture-name {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #9EA3AC;
+}
+
+.gesture-counter-chip.counter-active .counter-gesture-name {
+  color: #FF8A32;
+}
+
+.counter-gesture-val {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: #F2F2F2;
+  font-variant-numeric: tabular-nums;
+}
+
+.gesture-event-log {
+  background: #25272B;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 10px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gesture-log-empty {
+  font-size: 0.82rem;
+  color: #9EA3AC;
+  text-align: center;
+  padding: 16px 8px;
+}
+
+.gesture-event-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.gesture-evt-time {
+  color: #9EA3AC;
+  font-variant-numeric: tabular-nums;
+}
+
+.gesture-evt-type {
+  font-weight: 700;
+  font-size: 0.7rem;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.gesture-evt-type.type-start {
+  background: rgba(255, 138, 50, 0.2);
+  color: #FF8A32;
+}
+
+.gesture-evt-type.type-end {
+  background: rgba(158, 163, 172, 0.18);
+  color: #9EA3AC;
+}
+
+.gesture-evt-name {
+  font-weight: 600;
+  color: #F2F2F2;
+}
+
+.gesture-evt-meta {
+  color: #9EA3AC;
+  font-size: 0.74rem;
+}
+
+@media (max-width: 640px) {
+  .gesture-meters-grid {
+    grid-template-columns: 1fr;
+  }
 }
