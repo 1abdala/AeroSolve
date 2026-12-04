@@ -2,51 +2,66 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono: 'JetBrains Mono', monospace;
 
-  /* Color Palette - Modern Deep Slate */
-  --bg-primary: #0b0f19;
-  --bg-secondary: #111827;
-  --bg-card: #182234;
-  --bg-card-hover: #1e2b42;
-  --bg-subtle: #1f293d;
+  /* Core Palette: Dark Gray + Orange Design System */
+  --bg-primary: #25272B;           /* Main background */
+  --bg-secondary: #34373D;         /* Secondary surfaces, header, cards */
+  --bg-card: #34373D;              /* Base card surface */
+  --bg-card-hover: #3E4249;        /* Hover surface */
+  --bg-subtle: #2C2F35;            /* Sunken background / nested toolbar */
+  --bg-elevated: #3E4249;          /* Elevated / popup / modal surface */
+  --bg-interactive: #484C54;       /* Interactive button default */
+  --bg-interactive-hover: #525760; /* Interactive button hover */
 
-  --border-subtle: #24324a;
-  --border-strong: #334768;
+  /* Borders & Dividers */
+  --border-subtle: #3E4249;        /* Low-contrast divider */
+  --border-light: rgba(255, 255, 255, 0.08);
+  --border-strong: #4F545D;
+  --border-focus: #FF8A32;
 
-  --text-main: #f8fafc;
-  --text-muted: #94a3b8;
-  --text-faint: #64748b;
+  /* Typography Colors */
+  --text-main: #F2F2F2;            /* Primary high-contrast text */
+  --text-muted: #9EA3AC;           /* Secondary muted text */
+  --text-faint: #7B8089;           /* Tertiary / placeholder text */
 
-  /* Accent Colors */
-  --primary: #3b82f6;
-  --primary-hover: #2563eb;
-  --primary-glow: rgba(59, 130, 246, 0.25);
+  /* Primary Accent: Orange */
+  --accent-orange: #FF8A32;
+  --accent-orange-hover: #FFA057;
+  --accent-orange-active: #E67623;
+  --accent-orange-subtle: rgba(255, 138, 50, 0.12);
+  --accent-orange-border: rgba(255, 138, 50, 0.35);
 
-  --accent-purple: #8b5cf6;
-  --accent-cyan: #06b6d4;
+  /* Semantic primary mappings */
+  --primary: #FF8A32;
+  --primary-hover: #FFA057;
+  --primary-glow: rgba(255, 138, 50, 0.20);
 
-  /* Status Colors */
-  --success: #10b981;
+  /* Secondary accents */
+  --accent-cyan: #38bdf8;
+  --accent-purple: #c084fc;
+
+  /* Status Colors (restrained, high contrast against #34373D) */
+  --success: #10B981;
   --success-bg: rgba(16, 185, 129, 0.12);
   --success-border: rgba(16, 185, 129, 0.3);
 
-  --warning: #f59e0b;
+  --warning: #F59E0B;
   --warning-bg: rgba(245, 158, 11, 0.12);
   --warning-border: rgba(245, 158, 11, 0.3);
 
-  --danger: #ef4444;
-  --danger-hover: #dc2626;
+  --danger: #EF4444;
+  --danger-hover: #DC2626;
   --danger-bg: rgba(239, 68, 68, 0.12);
   --danger-border: rgba(239, 68, 68, 0.3);
 
-  /* Shadows */
-  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.25);
-  --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.35);
-  --shadow-lg: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
-  --shadow-glow: 0 0 20px rgba(59, 130, 246, 0.2);
+  /* Shadows (clean, restrained, non-distracting) */
+  --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.2);
+  --shadow-md: 0 3px 8px -1px rgba(0, 0, 0, 0.25);
+  --shadow-lg: 0 6px 16px -2px rgba(0, 0, 0, 0.35);
+  --shadow-glow: 0 0 16px rgba(255, 138, 50, 0.15);
 
   /* Transitions */
-  --transition-fast: 150ms ease;
-  --transition-normal: 250ms ease;
+  --transition-fast: 120ms ease;
+  --transition-normal: 200ms ease;
 }
 
 * {

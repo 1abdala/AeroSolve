@@ -15,8 +15,12 @@ import {
   renderStrokesToCanvas,
   MIN_POINT_DISTANCE,
   MAX_DROPOUT_GRACE_FRAMES,
-  isTrackingInGracePeriod,
+  MIN_ACQUISITION_FRAMES,
+  MIN_DETECTION_CONFIDENCE,
   isTrackingGenuinelyLost,
+  isDetectionConfidenceValid,
+  createHandAcquisitionState,
+  stepHandAcquisition,
   canResumeSuspendedStroke,
   validateFingertipStability,
   checkHandBoundaryProximity,
@@ -27,6 +31,10 @@ import {
   renderComparisonStrokes,
   DEFAULT_STROKE_CONFIG,
 } from '../services/strokeProcessor';
+import {
+  createGestureObserver,
+  GESTURE_END_REASONS,
+} from '../services/gestureObserver';
 
 const INITIAL_REJECTION_COUNTERS = {
   totalFrames: 0,
@@ -49,11 +57,61 @@ export { INDEX_FINGER_TIP_INDEX, THUMB_TIP_INDEX };
  * real-time video processing, pinch gesture air-writing, and 60 FPS canvas rendering.
  * Incorporates a One Euro Filter to eliminate jitter while preventing lag during fast motion.
  */
-export function useHandTracking({ videoRef, cameraActive, showSkeleton = true, showDiagnostics = false }) {
+export function useHandTracking({
+  videoRef,
+  cameraActive,
+  showSkeleton = true,
+  showDiagnostics = false,
+  enableGestureRecognition = false,
+  pauseAirWriting = false,
+  onGestureEvents = null,
+}) {
   const showDiagnosticsRef = useRef(showDiagnostics);
   useEffect(() => {
     showDiagnosticsRef.current = showDiagnostics;
   }, [showDiagnostics]);
+
+  const pauseAirWritingRef = useRef(pauseAirWriting);
+  useEffect(() => {
+    pauseAirWritingRef.current = pauseAirWriting;
+    if (pauseAirWriting) {
+      isPinchingRef.current = false;
+      unpinchedFramesRef.current = 0;
+    }
+  }, [pauseAirWriting]);
+
+  // G1-C: Optional Gesture Math Studio observer (isolated from Air-Writing)
+  const gestureObserverRef = useRef(createGestureObserver({ enabled: enableGestureRecognition }));
+  const onGestureEventsRef = useRef(onGestureEvents);
+  useEffect(() => {
+    onGestureEventsRef.current = onGestureEvents;
+  }, [onGestureEvents]);
+
+  const [gestureState, setGestureState] = useState(() =>
+    createGestureObserver({ enabled: enableGestureRecognition }).getSnapshot()
+  );
+
+  useEffect(() => {
+    const snap = gestureObserverRef.current.setEnabled(
+      enableGestureRecognition,
+      typeof performance !== 'undefined' ? performance.now() : 0
+    );
+    if (snap.events.length > 0 && onGestureEventsRef.current) {
+      onGestureEventsRef.current(snap.events);
+    }
+    setGestureState(snap);
+  }, [enableGestureRecognition]);
+
+  const resetGestureRecognition = useCallback((reason = GESTURE_END_REASONS.DISABLED) => {
+    const snap = gestureObserverRef.current.reset(
+      reason,
+      typeof performance !== 'undefined' ? performance.now() : 0
+    );
+    if (snap.events.length > 0 && onGestureEventsRef.current) {
+      onGestureEventsRef.current(snap.events);
+    }
+    setGestureState(snap);
+  }, []);
 
   // Model state: 'loading' | 'ready' | 'error'
   const [modelState, setModelState] = useState('loading');
@@ -167,6 +225,7 @@ export function useHandTracking({ videoRef, cameraActive, showSkeleton = true, s
   const lastRawIndexTipRef = useRef(null);
 
   // Dropout tolerance and grace tracking refs
+  const acquisitionStateRef = useRef(createHandAcquisitionState());
   const consecutiveMissedFramesRef = useRef(0);
   const lastSuccessfulDetectionTimestampRef = useRef(0);
   const isGraceActiveRef = useRef(false);
@@ -869,12 +928,14 @@ export function useHandTracking({ videoRef, cameraActive, showSkeleton = true, s
             rawDetection.detected &&
             rawDetection.landmarks &&
             rawDetection.landmarks.length >= 21;
+          const confidenceValid =
+            handPresent && isDetectionConfidenceValid(rawDetection.confidence);
 
-          if (handPresent) {
-            if (rawDetection.confidence !== null && rawDetection.confidence < 0.38) {
-              rejectionCountersRef.current.rejectedLowConfidence += 1;
-            }
+          if (handPresent && !confidenceValid) {
+            rejectionCountersRef.current.rejectedLowConfidence += 1;
+          }
 
+          if (handPresent && confidenceValid) {
             // Check for index fingertip landmark instability vs palm (comparing raw-to-raw sensor coordinates)
             const rawIndexTip = rawDetection.landmarks[INDEX_FINGER_TIP_INDEX];
             const prevTip = lastRawIndexTipRef.current;
@@ -886,7 +947,10 @@ export function useHandTracking({ videoRef, cameraActive, showSkeleton = true, s
               if (stabilityCheck.reason.includes('teleported')) {
                 rejectionCategory = 'TELEPORT_REJECTED';
                 rejectionCountersRef.current.rejectedTeleport += 1;
-              } else if (stabilityCheck.reason.includes('anomalous')) {
+              } else if (
+                stabilityCheck.reason.includes('anomalous') ||
+                stabilityCheck.reason.includes('Palm scale')
+              ) {
                 rejectionCategory = 'PALM_SCALE_REJECTED';
                 rejectionCountersRef.current.rejectedPalmScale += 1;
               } else {
@@ -894,92 +958,124 @@ export function useHandTracking({ videoRef, cameraActive, showSkeleton = true, s
               }
               rejectionReason = stabilityCheck.reason;
 
-              // --- FINGERTIP LANDMARK INSTABILITY (Hand detected, but index tip unstable) ---
-              if (lastTrackingStateRef.current !== 'FINGERTIP_UNSTABLE') {
-                lastTrackingStateRef.current = 'FINGERTIP_UNSTABLE';
-                logTrackingEvent('FINGERTIP_UNSTABLE', stabilityCheck.reason, {
-                  confidence: rawDetection.confidence,
-                  velocity: speedPxPerSec,
-                });
-              }
-
-              consecutiveMissedFramesRef.current += 1;
-
-              // Suspend stroke ONLY if instability persists beyond 1 frame (prevents 1-frame spikes from tearing down stroke)
-              if (consecutiveMissedFramesRef.current >= 2 && activeStrokeRef.current && !strokeSuspendedRef.current) {
-                strokeSuspendedRef.current = {
-                  stroke: activeStrokeRef.current,
-                  startTime: now,
-                  lastPoint: activeStrokeRef.current[activeStrokeRef.current.length - 1],
-                };
-                activeStrokeRef.current = null;
-                logTrackingEvent('STROKE_SUSPENDED', 'Fingertip unstable - holding stroke state');
-              }
-
-              // If instability persists beyond grace period, cleanly commit the stroke
-              if (consecutiveMissedFramesRef.current > MAX_DROPOUT_GRACE_FRAMES && strokeSuspendedRef.current) {
-                if (strokeSuspendedRef.current.stroke.length > 0) {
-                  strokesRef.current.push(strokeSuspendedRef.current.stroke);
-                  setStrokeCount(strokesRef.current.length);
-                  updateStrokeProcessing();
-                  refreshDrawingCanvas();
+              if (!acquisitionStateRef.current.isConfirmed) {
+                // Unconfirmed hand with unstable/collapsed geometry: reset acquisition immediately
+                acquisitionStateRef.current = createHandAcquisitionState();
+                consecutiveMissedFramesRef.current = 0;
+                isGraceActiveRef.current = false;
+                landmarksSmootherRef.current.reset();
+                rawDetectionRef.current = null;
+                smoothedDetectionRef.current = null;
+                lastRawIndexTipRef.current = null;
+                isPinchingRef.current = false;
+                unpinchedFramesRef.current = 0;
+              } else {
+                // --- FINGERTIP LANDMARK INSTABILITY (Confirmed hand, index tip unstable) ---
+                if (lastTrackingStateRef.current !== 'FINGERTIP_UNSTABLE') {
+                  lastTrackingStateRef.current = 'FINGERTIP_UNSTABLE';
+                  logTrackingEvent('FINGERTIP_UNSTABLE', stabilityCheck.reason, {
+                    confidence: rawDetection.confidence,
+                    velocity: speedPxPerSec,
+                  });
                 }
-                strokeSuspendedRef.current = null;
-                logTrackingEvent('STROKE_SPLIT', 'Instability exceeded grace limit - committed stroke');
+
+                consecutiveMissedFramesRef.current += 1;
+
+                // Suspend stroke ONLY if instability persists beyond 1 frame (prevents 1-frame spikes from tearing down stroke)
+                if (consecutiveMissedFramesRef.current >= 2 && activeStrokeRef.current && !strokeSuspendedRef.current) {
+                  strokeSuspendedRef.current = {
+                    stroke: activeStrokeRef.current,
+                    startTime: now,
+                    lastPoint: activeStrokeRef.current[activeStrokeRef.current.length - 1],
+                  };
+                  activeStrokeRef.current = null;
+                  logTrackingEvent('STROKE_SUSPENDED', 'Fingertip unstable - holding stroke state');
+                }
+
+                // If instability persists beyond grace period, cleanly commit the stroke
+                if (consecutiveMissedFramesRef.current > MAX_DROPOUT_GRACE_FRAMES && strokeSuspendedRef.current) {
+                  if (strokeSuspendedRef.current.stroke.length > 0) {
+                    strokesRef.current.push(strokeSuspendedRef.current.stroke);
+                    setStrokeCount(strokesRef.current.length);
+                    updateStrokeProcessing();
+                    refreshDrawingCanvas();
+                  }
+                  strokeSuspendedRef.current = null;
+                  logTrackingEvent('STROKE_SPLIT', 'Instability exceeded grace limit - committed stroke');
+                }
               }
             } else {
               // --- STABLE HAND & FINGERTIP DETECTED ---
+              const acqStep = stepHandAcquisition(acquisitionStateRef.current, true, 0);
+              acquisitionStateRef.current = acqStep.nextState;
+
               lastRawIndexTipRef.current = { x: rawIndexTip.x, y: rawIndexTip.y };
-
-              if (lastTrackingStateRef.current === 'HAND_LOST') {
-                const gapMs = Math.round(now - lastSuccessfulDetectionTimestampRef.current);
-                logTrackingEvent('HAND_RECOVERED', `Hand re-acquired after ${gapMs}ms`, {
-                  gapMs,
-                  confidence: rawDetection.confidence,
-                });
-              } else if (lastTrackingStateRef.current === 'FINGERTIP_UNSTABLE') {
-                logTrackingEvent('FINGERTIP_RECOVERED', 'Fingertip landmarks stabilized', {
-                  confidence: rawDetection.confidence,
-                });
-              }
-
-              lastTrackingStateRef.current = 'DETECTED';
               consecutiveMissedFramesRef.current = 0;
               lastSuccessfulDetectionTimestampRef.current = now;
               isGraceActiveRef.current = false;
 
-              // Smooth landmarks with One Euro Filter strictly on valid detections
+              // Smooth landmarks with One Euro Filter (warms up during acquisition frames)
               const timestampSec = now / 1000;
               const smoothedLandmarks = landmarksSmootherRef.current.smooth(
                 rawDetection.landmarks,
                 timestampSec
               );
-              const smoothedIndexTip = smoothedLandmarks[INDEX_FINGER_TIP_INDEX];
-              const smoothedThumbTip = smoothedLandmarks[THUMB_TIP_INDEX];
 
-              smoothedDetectionRef.current = {
-                ...rawDetection,
-                landmarks: smoothedLandmarks,
-                indexFingertip: smoothedIndexTip,
-                thumbTip: smoothedThumbTip,
-              };
+              if (!acqStep.isConfirmed) {
+                // Temporal acquisition gate: wait for MIN_ACQUISITION_FRAMES consecutive valid frames
+                // before transitioning from no_hand -> ready or activating pinch/drawing.
+                frameRejected = false;
+                rejectionCategory = 'ACQUIRING_HAND';
+                rejectionReason = `Confirming hand presence (${acqStep.nextState.consecutiveValidFrames}/${MIN_ACQUISITION_FRAMES})`;
+                smoothedDetectionRef.current = null;
+                isPinchingRef.current = false;
+                unpinchedFramesRef.current = 0;
+              } else {
+                if (acqStep.justConfirmed || lastTrackingStateRef.current === 'HAND_LOST') {
+                  const gapMs = Math.round(now - lastSuccessfulDetectionTimestampRef.current);
+                  logTrackingEvent(
+                    acqStep.justConfirmed ? 'HAND_ACQUIRED' : 'HAND_RECOVERED',
+                    `Hand confirmed (${acqStep.nextState.consecutiveValidFrames} valid frames, gap ${gapMs}ms)`,
+                    {
+                      gapMs,
+                      confidence: rawDetection.confidence,
+                    }
+                  );
+                } else if (lastTrackingStateRef.current === 'FINGERTIP_UNSTABLE') {
+                  logTrackingEvent('FINGERTIP_RECOVERED', 'Fingertip landmarks stabilized', {
+                    confidence: rawDetection.confidence,
+                  });
+                }
 
-              // Pinch calculation with image-plane 2D distance:
-              const smoothedPinchDistance = calculatePinchDistance(smoothedThumbTip, smoothedIndexTip);
-              const rawPinchDistance = calculatePinchDistance(rawDetection.thumbTip, rawIndexTip);
+                lastTrackingStateRef.current = 'DETECTED';
 
-              // Responsive pinch gesture evaluation:
-              // - Uses raw distance when in direct contact (<= 0.065) to eliminate filter phase lag during fast motion
-              // - Uses raw distance when deliberately separated (>= 0.105) to eliminate filter smoothing lag on release
-              // - Debounces in tolerance band [0.085, 0.105) for 2 frames without adding trailing ink points
-              const pinchEval = evaluatePinchGesture(
-                isPinchingRef.current,
-                smoothedPinchDistance,
-                rawPinchDistance,
-                unpinchedFramesRef.current
-              );
+                const smoothedIndexTip = smoothedLandmarks[INDEX_FINGER_TIP_INDEX];
+                const smoothedThumbTip = smoothedLandmarks[THUMB_TIP_INDEX];
 
-              const effectiveIsPinching = pinchEval.isPinching;
+                smoothedDetectionRef.current = {
+                  ...rawDetection,
+                  landmarks: smoothedLandmarks,
+                  indexFingertip: smoothedIndexTip,
+                  thumbTip: smoothedThumbTip,
+                };
+
+              if (!pauseAirWritingRef.current) {
+                // Pinch calculation with image-plane 2D distance:
+                const smoothedPinchDistance = calculatePinchDistance(smoothedThumbTip, smoothedIndexTip);
+                const rawPinchDistance = calculatePinchDistance(rawDetection.thumbTip, rawIndexTip);
+
+                // Responsive pinch gesture evaluation:
+                // - Uses raw distance when in direct contact (<= 0.065) to eliminate filter phase lag during fast motion
+                // - Uses raw distance when deliberately separated (>= 0.105) to eliminate filter smoothing lag on release
+                // - Debounces in tolerance band [0.085, 0.105) for 2 frames without adding trailing ink points
+                const pinchEval = evaluatePinchGesture(
+                  isPinchingRef.current,
+                  smoothedPinchDistance,
+                  rawPinchDistance,
+                  unpinchedFramesRef.current
+                );
+
+                const effectiveIsPinching = pinchEval.isPinching;
               const isPinchDebouncing = pinchEval.isDebouncing;
               const shouldAddPoint = pinchEval.shouldAddPoint;
               unpinchedFramesRef.current = pinchEval.unpinchedFrames;
@@ -1229,36 +1325,47 @@ export function useHandTracking({ videoRef, cameraActive, showSkeleton = true, s
                 }
               }
 
-              isPinchingRef.current = effectiveIsPinching;
+                isPinchingRef.current = effectiveIsPinching;
+              } else {
+                isPinchingRef.current = false;
+                unpinchedFramesRef.current = 0;
+              }
+              }
             }
           } else {
-            // --- HAND DETECTION LOSS ---
+            // --- HAND DETECTION LOSS OR LOW CONFIDENCE ---
             frameRejected = true;
-            rejectionCategory = 'NO_HAND';
-            rejectionReason = 'MediaPipe HandLandmarker detected no hand in video';
-            rejectionCountersRef.current.rejectedNoHand += 1;
-
-            consecutiveMissedFramesRef.current += 1;
-            const elapsed = now - lastSuccessfulDetectionTimestampRef.current;
-
-            if (lastTrackingStateRef.current !== 'HAND_LOST') {
-              lastTrackingStateRef.current = 'HAND_LOST';
-              logTrackingEvent('HAND_LOST', `Hand not detected in frame (${consecutiveMissedFramesRef.current} missed)`);
+            if (handPresent && !confidenceValid) {
+              rejectionCategory = 'LOW_CONFIDENCE';
+              rejectionReason = `Low detection confidence (${Number(rawDetection.confidence).toFixed(2)} < ${MIN_DETECTION_CONFIDENCE})`;
+            } else {
+              rejectionCategory = 'NO_HAND';
+              rejectionReason = 'MediaPipe HandLandmarker detected no hand in video';
+              rejectionCountersRef.current.rejectedNoHand += 1;
             }
 
-            if (captureModeRef.current === 'continuous') {
-              // In continuous tracer mode: commit current path when hand genuinely leaves
-              if (activeStrokeRef.current && activeStrokeRef.current.length > 0) {
-                strokesRef.current.push(activeStrokeRef.current);
-                setStrokeCount(strokesRef.current.length);
-                updateStrokeProcessing();
-                refreshDrawingCanvas();
-                logTrackingEvent('TRACER_END', `Tracer path ended on hand loss (${activeStrokeRef.current.length} points)`);
+            const elapsed = now - lastSuccessfulDetectionTimestampRef.current;
+            const acqStep = stepHandAcquisition(acquisitionStateRef.current, false, elapsed);
+            acquisitionStateRef.current = acqStep.nextState;
+            consecutiveMissedFramesRef.current = acqStep.nextState.consecutiveMissedFrames;
+
+            if (acqStep.inGrace) {
+              // Brief dropout of a previously confirmed hand: preserve grace window
+              if (lastTrackingStateRef.current !== 'HAND_LOST') {
+                lastTrackingStateRef.current = 'HAND_LOST';
+                logTrackingEvent('HAND_LOST', `Hand not detected in frame (${consecutiveMissedFramesRef.current} missed)`);
               }
-              activeStrokeRef.current = null;
-            } else {
-              // Pinch mode grace period handling
-              if (isTrackingInGracePeriod(consecutiveMissedFramesRef.current, elapsed)) {
+
+              if (captureModeRef.current === 'continuous') {
+                if (activeStrokeRef.current && activeStrokeRef.current.length > 0) {
+                  strokesRef.current.push(activeStrokeRef.current);
+                  setStrokeCount(strokesRef.current.length);
+                  updateStrokeProcessing();
+                  refreshDrawingCanvas();
+                  logTrackingEvent('TRACER_END', `Tracer path ended on hand loss (${activeStrokeRef.current.length} points)`);
+                }
+                activeStrokeRef.current = null;
+              } else {
                 isGraceActiveRef.current = true;
                 if (activeStrokeRef.current && !strokeSuspendedRef.current) {
                   strokeSuspendedRef.current = {
@@ -1269,38 +1376,63 @@ export function useHandTracking({ videoRef, cameraActive, showSkeleton = true, s
                   activeStrokeRef.current = null;
                   logTrackingEvent('STROKE_SUSPENDED', `Hand lost - suspended stroke for grace window`);
                 }
-              } else {
-                // Genuine tracking loss confirmed
-                isGraceActiveRef.current = false;
-                landmarksSmootherRef.current.reset();
-                rawDetectionRef.current = null;
-                smoothedDetectionRef.current = null;
-                lastRawIndexTipRef.current = null;
+              }
+            } else {
+              // Either unconfirmed flicker OR genuine tracking loss confirmed
+              if (acqStep.genuinelyLost && lastTrackingStateRef.current !== 'HAND_LOST') {
+                lastTrackingStateRef.current = 'HAND_LOST';
+                logTrackingEvent('HAND_LOST', 'Genuine hand tracking loss confirmed');
+              }
 
-                let committedOnLoss = false;
-                if (strokeSuspendedRef.current) {
-                  if (strokeSuspendedRef.current.stroke.length > 0) {
-                    strokesRef.current.push(strokeSuspendedRef.current.stroke);
-                    setStrokeCount(strokesRef.current.length);
-                    committedOnLoss = true;
-                  }
-                  logTrackingEvent('STROKE_SPLIT', 'Tracking lost beyond grace limit - committed stroke');
-                  strokeSuspendedRef.current = null;
+              isGraceActiveRef.current = false;
+              landmarksSmootherRef.current.reset();
+              rawDetectionRef.current = null;
+              smoothedDetectionRef.current = null;
+              lastRawIndexTipRef.current = null;
+
+              let committedOnLoss = false;
+              if (strokeSuspendedRef.current) {
+                if (strokeSuspendedRef.current.stroke.length > 0) {
+                  strokesRef.current.push(strokeSuspendedRef.current.stroke);
+                  setStrokeCount(strokesRef.current.length);
+                  committedOnLoss = true;
                 }
-                if (activeStrokeRef.current) {
-                  if (activeStrokeRef.current.length > 0) {
-                    strokesRef.current.push(activeStrokeRef.current);
-                    setStrokeCount(strokesRef.current.length);
-                    committedOnLoss = true;
-                  }
-                  activeStrokeRef.current = null;
+                logTrackingEvent('STROKE_SPLIT', 'Tracking lost beyond grace limit - committed stroke');
+                strokeSuspendedRef.current = null;
+              }
+              if (activeStrokeRef.current) {
+                if (activeStrokeRef.current.length > 0) {
+                  strokesRef.current.push(activeStrokeRef.current);
+                  setStrokeCount(strokesRef.current.length);
+                  committedOnLoss = true;
                 }
-                if (committedOnLoss) {
-                  updateStrokeProcessing();
-                  refreshDrawingCanvas();
-                }
-                isPinchingRef.current = false;
-                unpinchedFramesRef.current = 0;
+                activeStrokeRef.current = null;
+              }
+              if (committedOnLoss) {
+                updateStrokeProcessing();
+                refreshDrawingCanvas();
+              }
+              isPinchingRef.current = false;
+              unpinchedFramesRef.current = 0;
+            }
+          }
+
+          // G1-C: Optional Gesture Math Studio observer on confirmed, smoothed landmarks
+          if (gestureObserverRef.current.isEnabled()) {
+            const confirmed = acquisitionStateRef.current.isConfirmed;
+            const confirmedLandmarks = confirmed ? smoothedDetectionRef.current?.landmarks : null;
+            const gestureRes = gestureObserverRef.current.processFrame({
+              landmarks: confirmedLandmarks,
+              handedness: confirmed ? smoothedDetectionRef.current?.handedness || null : null,
+              isConfirmed: Boolean(confirmed && confirmedLandmarks),
+              timestampMs: now,
+            });
+            if (gestureRes) {
+              if (gestureRes.events.length > 0 && onGestureEventsRef.current) {
+                onGestureEventsRef.current(gestureRes.events);
+              }
+              if (gestureRes.stateChanged) {
+                setGestureState(gestureRes);
               }
             }
           }
@@ -1550,8 +1682,10 @@ export function useHandTracking({ videoRef, cameraActive, showSkeleton = true, s
     }
 
     landmarksSmootherRef.current.reset();
+    acquisitionStateRef.current = createHandAcquisitionState();
     rawDetectionRef.current = null;
     smoothedDetectionRef.current = null;
+    lastRawIndexTipRef.current = null;
     consecutiveMissedFramesRef.current = 0;
     lastSuccessfulDetectionTimestampRef.current = 0;
     isGraceActiveRef.current = false;
@@ -1560,6 +1694,17 @@ export function useHandTracking({ videoRef, cameraActive, showSkeleton = true, s
     lastInferenceTimeRef.current = 0;
     unpinchedFramesRef.current = 0;
     lastTrackingStateRef.current = 'NONE';
+
+    if (gestureObserverRef.current) {
+      const gestureReset = gestureObserverRef.current.reset(
+        GESTURE_END_REASONS.HAND_LOST,
+        typeof performance !== 'undefined' ? performance.now() : 0
+      );
+      if (gestureReset.events.length > 0 && onGestureEventsRef.current) {
+        onGestureEventsRef.current(gestureReset.events);
+      }
+      setGestureState(gestureReset);
+    }
 
     let committedOnStop = false;
     if (strokeSuspendedRef.current) {
@@ -1678,5 +1823,8 @@ export function useHandTracking({ videoRef, cameraActive, showSkeleton = true, s
     setCaptureMode,
     rejectionCounters,
     resetDiagnosticCounters,
+    // G1-C: Optional Gesture Recognition Observer state & controls
+    gestureState,
+    resetGestureRecognition,
   };
 }

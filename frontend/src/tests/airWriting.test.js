@@ -11,6 +11,13 @@ import {
   MAX_DROPOUT_GRACE_MS,
   MAX_RESUME_GAP_MS,
   MAX_RESUME_GAP_DISTANCE,
+  MIN_DETECTION_CONFIDENCE,
+  MIN_PALM_SCALE,
+  MAX_PALM_SCALE,
+  MIN_ACQUISITION_FRAMES,
+  isDetectionConfidenceValid,
+  createHandAcquisitionState,
+  stepHandAcquisition,
   canResumeSuspendedStroke,
   validateFingertipStability,
   checkHandBoundaryProximity,
@@ -1220,6 +1227,352 @@ describe('Pinch-Release Sensitivity, Debounce & Continuous Writing Stability', (
       expect(hold.frameRejected).toBe(false); // CRITICAL: Holding position is NOT a rejected frame!
       expect(hold.rejectionCategory).toBe('STATIONARY_HOLD');
       expect(hold.rejectionReason).toContain('Stationary hold');
+    });
+  });
+
+  describe('F3.1: Hand Detection Stability, Confidence Gate & Acquisition Confirmation', () => {
+    const createValidHand = (pinching = false, originX = 0.5, originY = 0.7) => {
+      const landmarks = Array.from({ length: 21 }, (_, i) => ({
+        x: originX,
+        y: originY - i * 0.012,
+        z: 0.0,
+      }));
+      landmarks[0] = { x: originX, y: originY, z: 0.0 }; // Wrist
+      landmarks[5] = { x: originX, y: originY - 0.18, z: 0.0 }; // Index MCP (palmScale = 0.18)
+      landmarks[9] = { x: originX + 0.04, y: originY - 0.19, z: 0.0 }; // Middle MCP
+      landmarks[17] = { x: originX + 0.10, y: originY - 0.15, z: 0.0 }; // Pinky MCP
+      landmarks[8] = { x: originX, y: originY - 0.30, z: 0.0 }; // Index Tip
+      landmarks[4] = pinching
+        ? { x: originX + 0.02, y: originY - 0.29, z: 0.0 } // dist ~ 0.022 <= 0.065
+        : { x: originX + 0.14, y: originY - 0.20, z: 0.0 }; // dist ~ 0.172 > 0.065
+      return landmarks;
+    };
+
+    /**
+     * Simulates the F3.1 acquisition + confidence + anatomical + pinch + stroke pipeline
+     * matching useHandTracking.js.
+     */
+    const createStabilityPipeline = () => {
+      let acqState = createHandAcquisitionState();
+      let isPinching = false;
+      let unpinchedFrames = 0;
+      let activeStroke = null;
+      let suspendedStroke = null;
+      const completedStrokes = [];
+      let prevIndexTip = null;
+      let lastValidTs = 0;
+
+      return {
+        get isConfirmed() {
+          return acqState.isConfirmed;
+        },
+        get isPinching() {
+          return isPinching;
+        },
+        get drawingState() {
+          if (!acqState.isConfirmed && !suspendedStroke) return 'no_hand';
+          return isPinching || suspendedStroke ? 'drawing' : 'ready';
+        },
+        get completedStrokes() {
+          return completedStrokes;
+        },
+        get activeStroke() {
+          return activeStroke;
+        },
+        get suspendedStroke() {
+          return suspendedStroke;
+        },
+        processFrame(rawDetection, nowMs) {
+          const handPresent =
+            rawDetection &&
+            rawDetection.detected &&
+            rawDetection.landmarks &&
+            rawDetection.landmarks.length >= 21;
+          const confidenceValid = handPresent && isDetectionConfidenceValid(rawDetection.confidence);
+          const stability =
+            handPresent && confidenceValid
+              ? validateFingertipStability(rawDetection.landmarks, prevIndexTip, 0.033)
+              : { isStable: false, reason: 'No hand or low confidence' };
+
+          const isFrameValid = Boolean(handPresent && confidenceValid && stability.isStable);
+
+          if (isFrameValid) {
+            const step = stepHandAcquisition(acqState, true, 0);
+            acqState = step.nextState;
+            prevIndexTip = rawDetection.landmarks[INDEX_FINGER_TIP_INDEX];
+            lastValidTs = nowMs;
+
+            if (!step.isConfirmed) {
+              isPinching = false;
+              unpinchedFrames = 0;
+              return { status: step.status, drawingState: 'no_hand', frameRejected: false };
+            }
+
+            const dist = calculatePinchDistance(
+              rawDetection.landmarks[THUMB_TIP_INDEX],
+              rawDetection.landmarks[INDEX_FINGER_TIP_INDEX]
+            );
+            const pinchEval = evaluatePinchGesture(isPinching, dist, dist, unpinchedFrames);
+            unpinchedFrames = pinchEval.unpinchedFrames;
+
+            const pt = {
+              x: 1 - rawDetection.landmarks[INDEX_FINGER_TIP_INDEX].x,
+              y: rawDetection.landmarks[INDEX_FINGER_TIP_INDEX].y,
+            };
+
+            if (pinchEval.isPinching) {
+              if (suspendedStroke) {
+                const resume = canResumeSuspendedStroke(
+                  suspendedStroke.lastPoint,
+                  pt,
+                  nowMs - suspendedStroke.startTime
+                );
+                if (resume.canResume) {
+                  activeStroke = suspendedStroke.stroke;
+                  activeStroke.push(pt);
+                  suspendedStroke = null;
+                } else {
+                  if (suspendedStroke.stroke.length > 0) completedStrokes.push(suspendedStroke.stroke);
+                  suspendedStroke = null;
+                  activeStroke = [pt];
+                }
+              } else if (!isPinching) {
+                activeStroke = [pt];
+              } else if (pinchEval.shouldAddPoint && activeStroke) {
+                activeStroke.push(pt);
+              }
+            } else {
+              if (suspendedStroke) {
+                if (suspendedStroke.stroke.length > 0) completedStrokes.push(suspendedStroke.stroke);
+                suspendedStroke = null;
+              }
+              if (isPinching && activeStroke) {
+                if (activeStroke.length > 0) completedStrokes.push(activeStroke);
+                activeStroke = null;
+              }
+            }
+            isPinching = pinchEval.isPinching;
+            return {
+              status: step.status,
+              drawingState: isPinching ? 'drawing' : 'ready',
+              frameRejected: false,
+            };
+          }
+
+          // Invalid / missed / low-confidence frame
+          if (handPresent && confidenceValid && !stability.isStable && !acqState.isConfirmed) {
+            acqState = createHandAcquisitionState();
+            prevIndexTip = null;
+            isPinching = false;
+            return { status: 'NO_HAND', drawingState: 'no_hand', frameRejected: true };
+          }
+
+          const elapsed = nowMs - lastValidTs;
+          const step = stepHandAcquisition(acqState, false, elapsed);
+          acqState = step.nextState;
+
+          if (step.inGrace) {
+            if (activeStroke && !suspendedStroke) {
+              suspendedStroke = {
+                stroke: activeStroke,
+                startTime: nowMs,
+                lastPoint: activeStroke[activeStroke.length - 1],
+              };
+              activeStroke = null;
+            }
+            return {
+              status: step.status,
+              drawingState: isPinching || suspendedStroke ? 'drawing' : 'ready',
+              frameRejected: true,
+            };
+          }
+
+          // Unconfirmed flicker OR genuine loss
+          prevIndexTip = null;
+          if (suspendedStroke) {
+            if (suspendedStroke.stroke.length > 0) completedStrokes.push(suspendedStroke.stroke);
+            suspendedStroke = null;
+          }
+          if (activeStroke) {
+            if (activeStroke.length > 0) completedStrokes.push(activeStroke);
+            activeStroke = null;
+          }
+          isPinching = false;
+          unpinchedFrames = 0;
+          return { status: step.status, drawingState: 'no_hand', frameRejected: true };
+        },
+      };
+    };
+
+    it('1. rejects a single-frame false detection without entering ready/drawing or grace period', () => {
+      const pipe = createStabilityPipeline();
+      // 1 spurious frame with pinch-like distance
+      const f1 = pipe.processFrame({ detected: true, landmarks: createValidHand(true), confidence: 0.9 }, 100);
+      expect(f1.status).toBe('ACQUIRING');
+      expect(f1.drawingState).toBe('no_hand');
+      expect(pipe.isConfirmed).toBe(false);
+      expect(pipe.isPinching).toBe(false);
+
+      // Next frame: no hand
+      const f2 = pipe.processFrame({ detected: false, landmarks: null, confidence: null }, 133);
+      expect(f2.status).toBe('NO_HAND');
+      expect(f2.drawingState).toBe('no_hand');
+      expect(pipe.completedStrokes.length).toBe(0);
+    });
+
+    it('2. rejects a two-frame detection flicker without activating drawing or committing strokes', () => {
+      const pipe = createStabilityPipeline();
+      expect(MIN_ACQUISITION_FRAMES).toBe(3);
+
+      pipe.processFrame({ detected: true, landmarks: createValidHand(true), confidence: 0.85 }, 100);
+      pipe.processFrame({ detected: true, landmarks: createValidHand(true), confidence: 0.85 }, 133);
+      expect(pipe.isConfirmed).toBe(false);
+      expect(pipe.drawingState).toBe('no_hand');
+
+      const f3 = pipe.processFrame({ detected: false, landmarks: null, confidence: null }, 166);
+      expect(f3.status).toBe('NO_HAND');
+      expect(pipe.completedStrokes.length).toBe(0);
+    });
+
+    it('3. enforces low-confidence frame rejection while preserving unavailable (null) confidence', () => {
+      expect(isDetectionConfidenceValid(0.25)).toBe(false);
+      expect(isDetectionConfidenceValid(MIN_DETECTION_CONFIDENCE - 0.01)).toBe(false);
+      expect(isDetectionConfidenceValid(MIN_DETECTION_CONFIDENCE)).toBe(true);
+      expect(isDetectionConfidenceValid(0.92)).toBe(true);
+      expect(isDetectionConfidenceValid(null)).toBe(true);
+      expect(isDetectionConfidenceValid(undefined)).toBe(true);
+      expect(isDetectionConfidenceValid(NaN)).toBe(false);
+
+      const pipe = createStabilityPipeline();
+      for (let i = 0; i < 5; i++) {
+        const res = pipe.processFrame(
+          { detected: true, landmarks: createValidHand(true), confidence: 0.25 },
+          100 + i * 33
+        );
+        expect(res.frameRejected).toBe(true);
+        expect(res.drawingState).toBe('no_hand');
+      }
+      expect(pipe.isConfirmed).toBe(false);
+      expect(pipe.completedStrokes.length).toBe(0);
+    });
+
+    it('4. rejects invalid and non-finite landmark coordinates (index tip, thumb tip, wrist)', () => {
+      const base = createValidHand(false);
+
+      const badThumb = base.map((lm, idx) => (idx === THUMB_TIP_INDEX ? { x: Infinity, y: 0.5, z: 0 } : lm));
+      expect(validateFingertipStability(badThumb).isStable).toBe(false);
+
+      const badWrist = base.map((lm, idx) => (idx === 0 ? { x: NaN, y: 0.7, z: 0 } : lm));
+      expect(validateFingertipStability(badWrist).isStable).toBe(false);
+
+      const badIndex = base.map((lm, idx) => (idx === INDEX_FINGER_TIP_INDEX ? { x: 0.5, y: NaN, z: 0 } : lm));
+      expect(validateFingertipStability(badIndex).isStable).toBe(false);
+    });
+
+    it('5. rejects collapsed hand geometry below minimum palm scale', () => {
+      const collapsed = Array.from({ length: 21 }, (_, i) => ({
+        x: 0.5 + (i % 3) * 0.002,
+        y: 0.3 + Math.floor(i / 3) * 0.002,
+        z: 0,
+      }));
+      const res = validateFingertipStability(collapsed, null, 0.033);
+      expect(res.isStable).toBe(false);
+      expect(res.reason).toContain('Palm scale too small');
+      expect(MIN_PALM_SCALE).toBe(0.035);
+      expect(MAX_PALM_SCALE).toBe(0.75);
+    });
+
+    it('6. confirms legitimate hand acquisition after MIN_ACQUISITION_FRAMES consecutive valid frames', () => {
+      const pipe = createStabilityPipeline();
+      const hand = createValidHand(false);
+
+      const f1 = pipe.processFrame({ detected: true, landmarks: hand, confidence: 0.9 }, 100);
+      expect(f1.drawingState).toBe('no_hand');
+      const f2 = pipe.processFrame({ detected: true, landmarks: hand, confidence: 0.9 }, 133);
+      expect(f2.drawingState).toBe('no_hand');
+      const f3 = pipe.processFrame({ detected: true, landmarks: hand, confidence: 0.9 }, 166);
+      expect(f3.status).toBe('CONFIRMED');
+      expect(f3.drawingState).toBe('ready');
+      expect(pipe.isConfirmed).toBe(true);
+    });
+
+    it('7. activates drawing immediately on pinch once hand acquisition is confirmed', () => {
+      const pipe = createStabilityPipeline();
+      const readyHand = createValidHand(false);
+      for (let i = 0; i < MIN_ACQUISITION_FRAMES; i++) {
+        pipe.processFrame({ detected: true, landmarks: readyHand, confidence: 0.9 }, 100 + i * 33);
+      }
+      expect(pipe.drawingState).toBe('ready');
+
+      const pinchHand = createValidHand(true, 0.5, 0.7);
+      const drawRes = pipe.processFrame({ detected: true, landmarks: pinchHand, confidence: 0.9 }, 200);
+      expect(drawRes.drawingState).toBe('drawing');
+      expect(pipe.isPinching).toBe(true);
+      expect(pipe.activeStroke?.length).toBe(1);
+    });
+
+    it('8. recovers smoothly across brief dropout during active drawing without re-acquisition delay', () => {
+      const pipe = createStabilityPipeline();
+      for (let i = 0; i < MIN_ACQUISITION_FRAMES; i++) {
+        pipe.processFrame({ detected: true, landmarks: createValidHand(false), confidence: 0.9 }, 100 + i * 33);
+      }
+      // Start drawing
+      pipe.processFrame({ detected: true, landmarks: createValidHand(true, 0.5, 0.7), confidence: 0.9 }, 200);
+      pipe.processFrame({ detected: true, landmarks: createValidHand(true, 0.52, 0.7), confidence: 0.9 }, 233);
+      expect(pipe.activeStroke?.length).toBe(2);
+
+      // Brief 2-frame dropout (<= 4 frames, <= 150ms)
+      const d1 = pipe.processFrame({ detected: false, landmarks: null, confidence: null }, 266);
+      expect(d1.status).toBe('GRACE');
+      expect(d1.drawingState).toBe('drawing');
+      expect(pipe.suspendedStroke).not.toBeNull();
+
+      // Hand returns immediately on next frame without needing 3-frame re-acquisition!
+      const rec = pipe.processFrame({ detected: true, landmarks: createValidHand(true, 0.54, 0.7), confidence: 0.9 }, 300);
+      expect(rec.status).toBe('CONFIRMED');
+      expect(rec.drawingState).toBe('drawing');
+      expect(pipe.activeStroke?.length).toBe(3);
+      expect(pipe.completedStrokes.length).toBe(0);
+    });
+
+    it('9. preserves intentional single-point dot strokes made during a confirmed hand session', () => {
+      const pipe = createStabilityPipeline();
+      for (let i = 0; i < MIN_ACQUISITION_FRAMES; i++) {
+        pipe.processFrame({ detected: true, landmarks: createValidHand(false), confidence: 0.9 }, 100 + i * 33);
+      }
+      // Single-point tap pinch
+      pipe.processFrame({ detected: true, landmarks: createValidHand(true, 0.5, 0.7), confidence: 0.9 }, 200);
+      expect(pipe.activeStroke?.length).toBe(1);
+
+      // Clean pinch release
+      const rel = pipe.processFrame({ detected: true, landmarks: createValidHand(false, 0.5, 0.7), confidence: 0.9 }, 233);
+      expect(rel.drawingState).toBe('ready');
+      expect(pipe.completedStrokes.length).toBe(1);
+      expect(pipe.completedStrokes[0].length).toBe(1);
+    });
+
+    it('10. guarantees no accidental stroke commit and no stale drawing after false detection or genuine loss', () => {
+      const pipe = createStabilityPipeline();
+      // False flicker with pinch
+      pipe.processFrame({ detected: true, landmarks: createValidHand(true), confidence: 0.9 }, 100);
+      pipe.processFrame({ detected: false, landmarks: null, confidence: null }, 133);
+      expect(pipe.completedStrokes.length).toBe(0);
+
+      // Confirmed session followed by genuine tracking loss (> 4 frames / > 150ms)
+      for (let i = 0; i < MIN_ACQUISITION_FRAMES; i++) {
+        pipe.processFrame({ detected: true, landmarks: createValidHand(false), confidence: 0.9 }, 200 + i * 33);
+      }
+      pipe.processFrame({ detected: true, landmarks: createValidHand(true), confidence: 0.9 }, 300);
+      // 5 missed frames -> genuine tracking loss
+      let lastRes = null;
+      for (let f = 1; f <= 5; f++) {
+        lastRes = pipe.processFrame({ detected: false, landmarks: null, confidence: null }, 300 + f * 35);
+      }
+      expect(lastRes.status).toBe('HAND_LOST');
+      expect(lastRes.drawingState).toBe('no_hand');
+      expect(pipe.isConfirmed).toBe(false);
+      expect(pipe.isPinching).toBe(false);
+      expect(pipe.completedStrokes.length).toBe(1); // Only the legitimate confirmed dot stroke
     });
   });
 });

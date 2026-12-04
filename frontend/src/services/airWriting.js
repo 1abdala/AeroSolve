@@ -27,6 +27,140 @@ export const MAX_RESUME_GAP_DISTANCE = 0.20;
 // Pinch release debounce: consecutive frames required in tolerance band [0.085, 0.105) before ending stroke
 export const PINCH_RELEASE_DEBOUNCE_FRAMES = 2;
 
+// Hand detection stability & acquisition confirmation thresholds
+export const MIN_DETECTION_CONFIDENCE = 0.45;
+export const MIN_PALM_SCALE = 0.035;
+export const MAX_PALM_SCALE = 0.75;
+export const MIN_ACQUISITION_FRAMES = 3;
+
+/**
+ * Validate hand detection confidence score.
+ * Unavailable confidence metadata (null/undefined) is not treated as 0.
+ * @param {number|null|undefined} confidence
+ * @param {number} minConfidence
+ * @returns {boolean}
+ */
+export function isDetectionConfidenceValid(confidence, minConfidence = MIN_DETECTION_CONFIDENCE) {
+  if (confidence === null || confidence === undefined) {
+    return true;
+  }
+  if (typeof confidence !== 'number' || !Number.isFinite(confidence)) {
+    return false;
+  }
+  return confidence >= minConfidence;
+}
+
+/**
+ * Create initial hand acquisition and tracking confirmation state.
+ * @returns {{ isConfirmed: boolean, consecutiveValidFrames: number, consecutiveMissedFrames: number }}
+ */
+export function createHandAcquisitionState() {
+  return {
+    isConfirmed: false,
+    consecutiveValidFrames: 0,
+    consecutiveMissedFrames: 0,
+  };
+}
+
+/**
+ * Advance the hand acquisition & confirmation state machine for a single frame.
+ * - Unconfirmed hands require `minAcquisitionFrames` consecutive valid frames before confirmation.
+ * - An unconfirmed flicker resets immediately on any invalid/missed frame without entering grace period.
+ * - Previously confirmed hands enter dropout grace period on brief loss and reset only on genuine loss.
+ *
+ * @param {{ isConfirmed: boolean, consecutiveValidFrames: number, consecutiveMissedFrames: number }} state
+ * @param {boolean} isFrameValid
+ * @param {number} elapsedSinceLastValidMs
+ * @param {object} [options]
+ * @returns {{
+ *   nextState: { isConfirmed: boolean, consecutiveValidFrames: number, consecutiveMissedFrames: number },
+ *   isConfirmed: boolean,
+ *   justConfirmed: boolean,
+ *   inGrace: boolean,
+ *   genuinelyLost: boolean,
+ *   status: 'ACQUIRING' | 'CONFIRMED' | 'GRACE' | 'NO_HAND' | 'HAND_LOST'
+ * }}
+ */
+export function stepHandAcquisition(
+  state,
+  isFrameValid,
+  elapsedSinceLastValidMs = 0,
+  options = {}
+) {
+  const {
+    minAcquisitionFrames = MIN_ACQUISITION_FRAMES,
+    maxGraceFrames = MAX_DROPOUT_GRACE_FRAMES,
+    maxGraceMs = MAX_DROPOUT_GRACE_MS,
+  } = options;
+
+  const prev = state || createHandAcquisitionState();
+
+  if (isFrameValid) {
+    const nextValid = prev.consecutiveValidFrames + 1;
+    const wasConfirmed = prev.isConfirmed;
+    const isNowConfirmed = wasConfirmed || nextValid >= minAcquisitionFrames;
+
+    return {
+      nextState: {
+        isConfirmed: isNowConfirmed,
+        consecutiveValidFrames: nextValid,
+        consecutiveMissedFrames: 0,
+      },
+      isConfirmed: isNowConfirmed,
+      justConfirmed: !wasConfirmed && isNowConfirmed,
+      inGrace: false,
+      genuinelyLost: false,
+      status: isNowConfirmed ? 'CONFIRMED' : 'ACQUIRING',
+    };
+  }
+
+  // Invalid or missed frame
+  if (!prev.isConfirmed) {
+    // Unconfirmed flicker: reset immediately, never enter grace period
+    return {
+      nextState: createHandAcquisitionState(),
+      isConfirmed: false,
+      justConfirmed: false,
+      inGrace: false,
+      genuinelyLost: false,
+      status: 'NO_HAND',
+    };
+  }
+
+  const nextMissed = prev.consecutiveMissedFrames + 1;
+  const inGrace = isTrackingInGracePeriod(
+    nextMissed,
+    elapsedSinceLastValidMs,
+    maxGraceFrames,
+    maxGraceMs
+  );
+
+  if (inGrace) {
+    return {
+      nextState: {
+        isConfirmed: true,
+        consecutiveValidFrames: prev.consecutiveValidFrames,
+        consecutiveMissedFrames: nextMissed,
+      },
+      isConfirmed: true,
+      justConfirmed: false,
+      inGrace: true,
+      genuinelyLost: false,
+      status: 'GRACE',
+    };
+  }
+
+  // Genuine tracking loss after confirmed session
+  return {
+    nextState: createHandAcquisitionState(),
+    isConfirmed: false,
+    justConfirmed: false,
+    inGrace: false,
+    genuinelyLost: true,
+    status: 'HAND_LOST',
+  };
+}
+
 /**
  * Determine if a tracking failure should be treated as a brief dropout (grace period)
  * rather than a genuine tracking loss.
@@ -122,11 +256,26 @@ export function validateFingertipStability(landmarks, prevIndexTip = null, dtSec
   }
 
   const indexTip = landmarks[INDEX_FINGER_TIP_INDEX];
+  const thumbTip = landmarks[THUMB_TIP_INDEX];
   const indexMcp = landmarks[5];
   const wrist = landmarks[0];
 
   if (!indexTip || !Number.isFinite(indexTip.x) || !Number.isFinite(indexTip.y)) {
     return { isStable: false, reason: 'Index fingertip has non-finite coordinates' };
+  }
+
+  if (
+    !thumbTip ||
+    !Number.isFinite(thumbTip.x) ||
+    !Number.isFinite(thumbTip.y) ||
+    !indexMcp ||
+    !Number.isFinite(indexMcp.x) ||
+    !Number.isFinite(indexMcp.y) ||
+    !wrist ||
+    !Number.isFinite(wrist.x) ||
+    !Number.isFinite(wrist.y)
+  ) {
+    return { isStable: false, reason: 'Hand anchor landmarks have non-finite coordinates' };
   }
 
   // 1. Check anatomical scale: finger length vs multi-axis palm scale (rotation-invariant)
@@ -135,13 +284,36 @@ export function validateFingertipStability(landmarks, prevIndexTip = null, dtSec
   const middleMcp = landmarks[9] || indexMcp;
   const pinkyMcp = landmarks[17] || indexMcp;
 
+  if (
+    !Number.isFinite(middleMcp.x) ||
+    !Number.isFinite(middleMcp.y) ||
+    !Number.isFinite(pinkyMcp.x) ||
+    !Number.isFinite(pinkyMcp.y)
+  ) {
+    return { isStable: false, reason: 'Palm landmarks have non-finite coordinates' };
+  }
+
   const palmLength = Math.hypot(middleMcp.x - wrist.x, middleMcp.y - wrist.y);
   const palmWidth = Math.hypot(pinkyMcp.x - indexMcp.x, pinkyMcp.y - indexMcp.y);
   const palmAxis = Math.hypot(indexMcp.x - wrist.x, indexMcp.y - wrist.y);
   const palmScale = Math.max(palmAxis, palmLength, palmWidth);
   const fingerDist = Math.hypot(indexTip.x - indexMcp.x, indexTip.y - indexMcp.y);
 
-  if (palmScale > 0.03 && fingerDist > palmScale * 4.5) {
+  if (palmScale < MIN_PALM_SCALE) {
+    return {
+      isStable: false,
+      reason: `Palm scale too small / collapsed: ${palmScale.toFixed(3)} < ${MIN_PALM_SCALE}`,
+    };
+  }
+
+  if (palmScale > MAX_PALM_SCALE) {
+    return {
+      isStable: false,
+      reason: `Palm scale anomalous: ${palmScale.toFixed(3)} > ${MAX_PALM_SCALE}`,
+    };
+  }
+
+  if (fingerDist > palmScale * 4.5) {
     return {
       isStable: false,
       reason: `Finger length anomalous: ${fingerDist.toFixed(3)} vs palm ${palmScale.toFixed(3)}`,

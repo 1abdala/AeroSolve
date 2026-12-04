@@ -86,8 +86,8 @@ export async function getHandLandmarker() {
         runningMode: 'VIDEO',
         numHands: 1, // Single-hand detection
         minHandDetectionConfidence: 0.5,
-        minHandPresenceConfidence: 0.38,
-        minTrackingConfidence: 0.4,
+        minHandPresenceConfidence: 0.5,
+        minTrackingConfidence: 0.5,
       });
     };
 
