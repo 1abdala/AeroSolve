@@ -9,6 +9,28 @@ import GraphGestureStatus from './GraphGestureStatus';
 import GraphBuilderToolbar from './GraphBuilderToolbar';
 import GraphConstructionPanel from './GraphConstructionPanel';
 import SlopeAnimationPanel from './SlopeAnimationPanel';
+import HandsFreeWorkspace, { HandsFreeCameraStatus } from './HandsFreeWorkspace';
+import { previewFromRecognition } from '../services/handsFreeStatus';
+import {
+  createWorkspaceGestureController,
+  resetWorkspaceGestureController,
+  stepWorkspaceGestureController,
+  workspaceGestureUiKey,
+  gestureFrameTarget,
+  handsFreeWritingAllowed,
+  handTrackingModeOptions,
+} from '../services/workspaceGestureController';
+import { HANDS_FREE_STAGES, WORKSPACE_ACTIONS, RECOGNITION_POLICY } from '../services/workspaceGestureMap';
+import {
+  createHandsFreeSession,
+  appendDigit as hfAppendDigit,
+  applyPaletteItem as hfApplyPaletteItem,
+  clearExpression as hfClearExpression,
+  submitAnswer as hfSubmitAnswer,
+  completeVerification as hfCompleteVerification,
+  retry as hfRetry,
+  newProblem as hfNewProblem,
+} from '../services/handsFreeSession';
 import { STUDIO_MODES, routeGestureFrame } from '../services/gestureRouting';
 import {
   createConstructionState,
@@ -93,7 +115,7 @@ const SESSIONS = [
  * real-time MediaPipe hand tracking, pinch gesture detection, and persistent
  * air-writing canvas drawing.
  */
-export default function CameraPreview({ activeView = 'workspace', defaultLabTab = 'models' }) {
+export default function CameraPreview({ activeView = 'workspace', defaultLabTab = 'models', defaultWorkspaceMode = 'solver' }) {
   // F4-A: Active Lab Workbench Tab ('models' | 'dataset' | 'diagnostics' | 'inspector')
   const [activeLabTab, setActiveLabTab] = useState(defaultLabTab);
 
@@ -218,7 +240,60 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
     });
   }, []);
 
+  // Hands-free Math Workspace: gesture controller + session (pure services).
+  // workspaceMode lives here (not with the other workspace state below) because
+  // the hand-tracking hook's options depend on it.
+  const [workspaceMode, setWorkspaceMode] = useState(defaultWorkspaceMode);
+  const frameTarget = gestureFrameTarget(activeView, workspaceMode);
+  const handsFreeActive = frameTarget === 'handsfree';
+  const frameTargetRef = useRef(frameTarget);
+  useEffect(() => {
+    frameTargetRef.current = frameTarget;
+  }, [frameTarget]);
+  const [hfSession, setHfSession] = useState(() => createHandsFreeSession());
+  const hfSessionRef = useRef(hfSession);
+  useEffect(() => {
+    hfSessionRef.current = hfSession;
+  }, [hfSession]);
+  const hfGestureRef = useRef(createWorkspaceGestureController());
+  const hfGestureKeyRef = useRef('');
+  const [hfGestureUi, setHfGestureUi] = useState(null);
+  // Leaving hands-free or stopping the camera drops the controller ui
+  // (render-time adjustment; the controller itself is reset in an effect below).
+  const hfUiScope = `${handsFreeActive}|${cameraState}`;
+  const [hfUiScopeSeen, setHfUiScopeSeen] = useState(hfUiScope);
+  if (hfUiScopeSeen !== hfUiScope) {
+    setHfUiScopeSeen(hfUiScope);
+    setHfGestureUi(null);
+  }
+  const hfPreviewRef = useRef(null); // { id, source, digit, confirmable } shown to the controller
+  const hfActionsRef = useRef(null); // applies controller actions (set below, needs clearWriting)
+  const [hfPreviewShowing, setHfPreviewShowing] = useState(false);
+  const hfStageAcceptsWriting =
+    hfSession.stage === HANDS_FREE_STAGES.EXPRESSION || hfSession.stage === HANDS_FREE_STAGES.ANSWER;
+  const trackingModeOptions = handTrackingModeOptions({
+    activeView,
+    workspaceMode,
+    writingAllowed: handsFreeWritingAllowed({ stage: hfSession.stage, previewShowing: hfPreviewShowing, gestureUi: hfGestureUi }),
+  });
+
   const handleGestureFrame = useCallback((rawFrame) => {
+    // Hands-free workspace: its own controller; Studio controllers never see these frames.
+    if (frameTargetRef.current !== 'studio') {
+      if (frameTargetRef.current !== 'handsfree') return;
+      const res = stepWorkspaceGestureController(hfGestureRef.current, rawFrame, {
+        stage: hfSessionRef.current.stage,
+        preview: hfPreviewRef.current,
+      });
+      hfGestureRef.current = res.state;
+      const key = workspaceGestureUiKey(res.ui);
+      if (key !== hfGestureKeyRef.current) {
+        hfGestureKeyRef.current = key;
+        setHfGestureUi(res.ui);
+      }
+      if (res.actions.length > 0 && hfActionsRef.current) hfActionsRef.current(res.actions);
+      return;
+    }
     // GB2: Explore receives the frame unchanged; Builder strips pinch/fist/
     // thumbs-up so G3 cannot start trace dragging or a reset there.
     const { exploreFrame: frame, builderFrame } = routeGestureFrame(rawFrame, studioModeRef.current);
@@ -507,8 +582,8 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
     cameraActive: cameraState === 'active',
     showSkeleton,
     showDiagnostics: activeView === 'lab' && activeLabTab === 'diagnostics',
-    enableGestureRecognition: activeView === 'studio',
-    pauseAirWriting: activeView === 'studio',
+    enableGestureRecognition: trackingModeOptions.enableGestureRecognition,
+    pauseAirWriting: trackingModeOptions.pauseAirWriting,
     onGestureEvents: handleGestureEvents,
     onGestureFrame: handleGestureFrame,
   });
@@ -768,9 +843,142 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
 
   const recognitionResult = debouncedRecognition;
 
+  // Hands-free: the recognised digit is only a preview until a pinch (or the
+  // Add button) confirms it. Each recognition object is one preview; a
+  // confirmed or discarded one is remembered so it can never come back.
+  const [hfDismissed, setHfDismissed] = useState(null);
+  const hfPreviewSource =
+    handsFreeActive &&
+    hfStageAcceptsWriting &&
+    recognitionResult &&
+    recognitionResult !== hfDismissed &&
+    strokeCount > 0 &&
+    !isStrokePending
+      ? recognitionResult
+      : null;
+  const hfPreview = useMemo(() => previewFromRecognition(hfPreviewSource), [hfPreviewSource]);
+  const hfPreviewSeqRef = useRef(0);
+  useEffect(() => {
+    // A rejected scribble is still a (non-confirmable) preview, so a fist
+    // discards it instead of meaning "submit" in the answer stage.
+    if (!hfPreviewSource || !hfPreview) {
+      hfPreviewRef.current = null;
+    } else if (!hfPreviewRef.current || hfPreviewRef.current.source !== hfPreviewSource) {
+      hfPreviewSeqRef.current += 1;
+      hfPreviewRef.current = {
+        id: `hfp_${hfPreviewSeqRef.current}`,
+        source: hfPreviewSource,
+        digit: hfPreview.digit,
+        confirmable: hfPreview.status === RECOGNITION_POLICY.confirmableStatus,
+      };
+    }
+  }, [hfPreviewSource, hfPreview]);
+  if (hfPreviewShowing !== Boolean(hfPreview)) setHfPreviewShowing(Boolean(hfPreview));
+
+  const hfFinishPreview = useCallback(
+    (confirm) => {
+      const source = hfPreviewRef.current ? hfPreviewRef.current.source : hfPreviewSource;
+      const digit = hfPreviewRef.current ? hfPreviewRef.current.digit : null;
+      hfPreviewRef.current = null;
+      if (source) setHfDismissed(source);
+      if (confirm && digit !== null) setHfSession((s) => hfAppendDigit(s, digit));
+      if (!confirm) setHfSession((s) => ({ ...s, message: { type: 'info', text: 'Digit discarded — write it again.' } }));
+      clearWriting();
+    },
+    [hfPreviewSource, clearWriting]
+  );
+
+  const applyHandsFreeActions = useCallback(
+    (actions) => {
+      for (const a of actions) {
+        switch (a.type) {
+          case WORKSPACE_ACTIONS.CONFIRM_PREVIEW:
+            if (hfPreviewRef.current && hfPreviewRef.current.id === a.previewId && hfPreviewRef.current.confirmable) {
+              hfFinishPreview(true);
+            }
+            break;
+          case WORKSPACE_ACTIONS.DISCARD_PREVIEW:
+            if (hfPreviewRef.current && hfPreviewRef.current.id === a.previewId) hfFinishPreview(false);
+            break;
+          case WORKSPACE_ACTIONS.INSERT_ITEM:
+            setHfSession((s) => hfApplyPaletteItem(s, a.itemId));
+            break;
+          case WORKSPACE_ACTIONS.SUBMIT:
+            setHfSession((s) => hfSubmitAnswer(s));
+            clearWriting();
+            break;
+          case WORKSPACE_ACTIONS.RETRY:
+            setHfSession((s) => hfRetry(s));
+            clearWriting();
+            break;
+          case WORKSPACE_ACTIONS.NEW_PROBLEM:
+            setHfSession((s) => hfNewProblem(s));
+            clearWriting();
+            break;
+          case WORKSPACE_ACTIONS.FEEDBACK:
+            setHfSession((s) => ({ ...s, message: { type: a.level === 'error' ? 'error' : 'info', text: a.text } }));
+            break;
+          default:
+            break; // OPEN_PALETTE / CLOSE_PALETTE are shown through the controller ui
+        }
+      }
+    },
+    [hfFinishPreview, clearWriting]
+  );
+  useEffect(() => {
+    hfActionsRef.current = applyHandsFreeActions;
+  }, [applyHandsFreeActions]);
+
+  // A rejected scribble is cleared automatically so the student can rewrite.
+  useEffect(() => {
+    if (!hfPreview || hfPreview.status !== 'REJECTED') return undefined;
+    const source = hfPreviewSource;
+    const t = setTimeout(() => {
+      setHfDismissed(source);
+      clearWriting();
+    }, RECOGNITION_POLICY.rejectedAutoClearMs);
+    return () => clearTimeout(t);
+  }, [hfPreview, hfPreviewSource, clearWriting]);
+
+  // "Verifying…" is shown briefly so the change of state is visible.
+  useEffect(() => {
+    if (hfSession.stage !== HANDS_FREE_STAGES.VERIFYING) return undefined;
+    const t = setTimeout(() => setHfSession((s) => hfCompleteVerification(s)), 400);
+    return () => clearTimeout(t);
+  }, [hfSession.stage]);
+
+  // Hands-free writes digits with the pinch pen.
+  useEffect(() => {
+    if (handsFreeActive && captureMode !== 'pinch') setCaptureMode('pinch');
+  }, [handsFreeActive, captureMode, setCaptureMode]);
+
+  // Leaving hands-free or stopping the camera returns the controller to idle.
+  useEffect(() => {
+    hfGestureRef.current = resetWorkspaceGestureController(hfGestureRef.current);
+    hfGestureKeyRef.current = '';
+  }, [handsFreeActive, cameraState]);
+
+  const hfButtonHandlers = useMemo(
+    () => ({
+      onConfirmPreview: () => {
+        if (hfPreviewRef.current && hfPreviewRef.current.confirmable) hfFinishPreview(true);
+      },
+      onDiscardPreview: () => hfFinishPreview(false),
+      onInsertItem: (id) => setHfSession((s) => hfApplyPaletteItem(s, id)),
+      onDigit: (d) => setHfSession((s) => hfAppendDigit(s, d)),
+      onSubmit: () => {
+        setHfSession((s) => hfSubmitAnswer(s));
+        clearWriting();
+      },
+      onRetry: () => setHfSession((s) => hfRetry(s)),
+      onNewProblem: () => setHfSession((s) => hfNewProblem(s)),
+      onClear: () => setHfSession((s) => hfClearExpression(s)),
+    }),
+    [hfFinishPreview, clearWriting]
+  );
+
   // Milestone 6.4 (Phases A & C): Expression Assembly & Practice Mode State
   const [expressionTokens, setExpressionTokens] = useState([]);
-  const [workspaceMode, setWorkspaceMode] = useState('solver');
   const [answerDigits, setAnswerDigits] = useState([]);
   const [answerSign, setAnswerSign] = useState('+');
 
@@ -1539,6 +1747,16 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
             </div>
           )}
 
+          {/* Hands-free: stage / hand / preview digit on the camera view */}
+          {handsFreeActive && cameraState === 'active' && (
+            <HandsFreeCameraStatus
+              session={hfSession}
+              preview={hfPreview}
+              gestureUi={hfGestureUi}
+              handDetected={Boolean(hfGestureUi && hfGestureUi.handPresent)}
+            />
+          )}
+
           {/* Live Stream Overlay Metadata */}
           {cameraState === 'active' && videoResolution && (
             <div className="live-overlay-tag">
@@ -1870,7 +2088,7 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
             </div>
 
             {/* Milestone 6.4 (Phases A & C): Expression & Practice Answer Append Bar (Workspace View) */}
-            {activeView === 'workspace' && recognitionResult && recognitionResult.status !== 'REJECTED' && recognitionResult.topPrediction && (
+            {activeView === 'workspace' && !handsFreeActive && recognitionResult && recognitionResult.status !== 'REJECTED' && recognitionResult.topPrediction && (
               <div className="recognition-expression-commit-bar">
                 {workspaceMode === 'solver' ? (
                   <button
@@ -1950,6 +2168,18 @@ export default function CameraPreview({ activeView = 'workspace', defaultLabTab 
             onClearAnswer={handleClearAnswer}
             onToggleSign={handleToggleAnswerSign}
             onAddDecimal={handleAddAnswerDecimal}
+            handsFreePanel={
+              <HandsFreeWorkspace
+                session={hfSession}
+                preview={hfPreview}
+                gestureUi={hfGestureUi}
+                cameraActive={cameraState === 'active'}
+                handDetected={Boolean(hfGestureUi && hfGestureUi.handPresent)}
+                drawing={drawingState === 'drawing'}
+                recognizing={handsFreeActive && strokeCount > 0 && isStrokePending}
+                {...hfButtonHandlers}
+              />
+            }
           />
         </div>
 

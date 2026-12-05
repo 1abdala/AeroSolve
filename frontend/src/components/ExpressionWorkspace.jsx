@@ -47,6 +47,7 @@ export const OPERATOR_BUTTONS = [
  * @param {Function} [props.onError] - (errorMessage) => void
  * @param {'solver' | 'practice'} [props.mode='solver'] - Active workspace mode
  * @param {Function} [props.onModeChange] - (newMode) => void
+ * @param {React.ReactNode} [props.handsFreePanel] - when given, a third "Hands-free" tab shows this panel
  * @param {Array<string>} [props.answerDigits] - Candidate answer digits (Practice Mode)
  * @param {'+' | '-'} [props.answerSign='+'] - Candidate answer sign
  * @param {Function} [props.onAppendAnswerDigit] - (digit) => void
@@ -79,6 +80,7 @@ export default function ExpressionWorkspace({
   onError,
   mode: propMode,
   onModeChange,
+  handsFreePanel = null,
   answerDigits: propAnswerDigits,
   answerSign: propAnswerSign,
   onAppendAnswerDigit,
@@ -763,9 +765,26 @@ export default function ExpressionWorkspace({
           >
             🎯 Practice Mode
           </button>
+          {handsFreePanel && (
+            <button
+              type="button"
+              className={`mode-tab-btn ${activeMode === 'handsfree' ? 'active' : ''}`}
+              onClick={() => handleModeSwitch('handsfree')}
+              role="tab"
+              aria-selected={activeMode === 'handsfree'}
+              id="tab-mode-handsfree"
+            >
+              🖐️ Hands-free
+            </button>
+          )}
         </div>
       </div>
 
+      {/* Hands-free mode: gesture-driven expression, answer and verification */}
+      {activeMode === 'handsfree' && handsFreePanel}
+
+      {activeMode !== 'handsfree' && (
+      <>
       <div className="workspace-header">
         <div className="workspace-title-group">
           <span className="ribbon-label">
@@ -850,6 +869,9 @@ export default function ExpressionWorkspace({
         </div>
       </div>
 
+      </>
+      )}
+
       {/* Operator Strip (Available in Solver Mode to construct expressions) */}
       {activeMode === 'solver' && (
         <div className="operator-strip-row" aria-label="Arithmetic Operators & Parentheses">
@@ -872,7 +894,7 @@ export default function ExpressionWorkspace({
       )}
 
       {/* Live Assembled Expression String Preview */}
-      {tokenCount > 0 && (
+      {tokenCount > 0 && activeMode !== 'handsfree' && (
         <div className="expression-preview-row">
           <span className="preview-label">Expression String:</span>
           <code className="preview-string">{assembledExpressionString}</code>
